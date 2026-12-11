@@ -1,0 +1,104 @@
+export type NodeType = "main" | "side" | "jump" | "merge" | "ending";
+export type NodeStatus = "queued" | "claimed" | "done" | "failed" | "cancelled" | "stale";
+export type CanonStatus = "mainline" | "if" | "side" | "discarded";
+export type Trigger = "click" | "prefetch" | "bulk" | "manual";
+export type JobStatus = "queued" | "claimed" | "done" | "failed" | "cancelled" | "stale";
+export type PlanMode = "linear" | "tree" | "frontier";
+export type PlanStatus = "active" | "done" | "paused" | "cancelled";
+
+export interface Book {
+  id: string;
+  title: string;
+  /** The setting pack: world rules, characters, places, style, preferences. Free-form markdown. */
+  setting: string;
+  settingVersion: number;
+  currentNodeId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoryNode {
+  id: string;
+  bookId: string;
+  parentId: string | null;
+  type: NodeType;
+  status: NodeStatus;
+  /** The intent/hook this node was generated from. */
+  intent: string;
+  title: string;
+  body: string;
+  summary: string;
+  /** World-state snapshot after this node: time, location, characters, unresolved hooks, ... */
+  stateAfter: Record<string, unknown>;
+  /** Candidate next-step hooks shown as cards in the reader. */
+  hooks: string[];
+  /** Branch-local setting additions discovered while writing this node. */
+  loreUpdates: string[];
+  canon: CanonStatus;
+  jobId: string | null;
+  depth: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Job {
+  id: string;
+  bookId: string;
+  /** Stub node created up-front so the tree shows a skeleton while generating. */
+  nodeId: string;
+  parentNodeId: string | null;
+  intent: string;
+  type: NodeType;
+  trigger: Trigger;
+  priority: number;
+  status: JobStatus;
+  planId: string | null;
+  /** For bulk plans / prefetch: how many more levels to auto-expand after this job commits. */
+  depthRemaining: number;
+  attempts: number;
+  claimedBy: string | null;
+  leaseUntil: string | null;
+  error: string | null;
+  dedupeKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Plan {
+  id: string;
+  bookId: string;
+  fromNodeId: string | null;
+  mode: PlanMode;
+  intent: string;
+  depth: number;
+  branching: number;
+  /** Hard cap on total jobs this plan may create. */
+  budget: number;
+  used: number;
+  status: PlanStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Recap {
+  id: string;
+  bookId: string;
+  nodeId: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface WorkerInfo {
+  id: string;
+  lastSeenAt: string;
+  lastJobId: string | null;
+}
+
+export interface State {
+  books: Book[];
+  nodes: StoryNode[];
+  jobs: Job[];
+  plans: Plan[];
+  recaps: Recap[];
+  workers: WorkerInfo[];
+}

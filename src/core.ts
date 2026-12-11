@@ -1,0 +1,760 @@
+import { Store, newId, now } from "./store.js";
+import type {
+  Book,
+  CanonStatus,
+  Job,
+  NodeType,
+  Plan,
+  PlanMode,
+  Recap,
+  State,
+  StoryNode,
+  Trigger,
+} from "./types.js";
+
+export interface CoreOptions {
+  /** Cap on total prefetch jobs per book, a cost guardrail for speculative generation. */
+  maxPrefetchPerBook?: number;
+  leaseMs?: number;
+}
+
+export const PRIORITY: Record<Trigger, number> = {
+  click: 100,
+  bulk: 60,
+  prefetch: 50,
+  manual: 80,
+};
+
+function fail(message: string): never {
+  throw new Error(message);
+}
+
+/** Display label like A / B1 / C2, derived from depth + sibling order. IDs stay stable. */
+export function computeLabels(nodes: StoryNode[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const children = new Map<string | null, StoryNode[]>();
+  for (const n of nodes) {
+    const arr = children.get(n.parentId) ?? [];
+    arr.push(n);
+    children.set(n.parentId, arr);
+  }
+  for (const arr of children.values()) arr.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const walk = (parentId: string | null, depth: number) => {
+    const letter = depth < 26 ? String.fromCharCode(65 + depth) : `L${depth}`;
+    (children.get(parentId) ?? []).forEach((node, i) => {
+      labels.set(node.id, depth === 0 ? letter : `${letter}${i + 1}`);
+      walk(node.id, depth + 1);
+    });
+  };
+  walk(null, 0);
+  return labels;
+}
+
+/** Node count of a full tree expansion, shown to the user before launching a bulk plan. */
+export function estimateTreeNodes(depth: number, branching: number): number {
+  if (branching <= 1) return depth;
+  let total = 0;
+  let level = 1;
+  for (let d = 0; d < depth; d++) {
+    level *= branching;
+    total += level;
+  }
+  return total;
+}
+
+export class Treebook {
+  readonly store: Store;
+  private maxPrefetchPerBook: number;
+  private leaseMs: number;
+
+  constructor(dataDir: string, options: CoreOptions = {}) {
+    this.store = new Store(dataDir);
+    this.maxPrefetchPerBook = options.maxPrefetchPerBook ?? 200;
+    this.leaseMs = options.leaseMs ?? 15 * 60 * 1000;
+  }
+
+  // ---------- books & setting ----------
+
+  createBook(input: { title: string; setting: string; openingIntent?: string }): { book: Book; openingJob: Job | null } {
+    if (!input.title?.trim()) fail("title is required");
+    if (!input.setting?.trim()) fail("setting is required");
+    const book: Book = {
+      id: newId("book"),
+      title: input.title.trim(),
+      setting: input.setting,
+      settingVersion: 1,
+      currentNodeId: null,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.store.saveBook(book);
+    let openingJob: Job | null = null;
+    if (input.openingIntent?.trim()) {
+      openingJob = this.createJob({
+        bookId: book.id,
+        parentNodeId: null,
+        intent: input.openingIntent.trim(),
+        type: "main",
+        trigger: "click",
+      }).job;
+    }
+    this.store.emitChange();
+    return { book, openingJob };
+  }
+
+  listBooks(): Array<Book & { nodeCount: number; doneCount: number; queuedJobs: number }> {
+    const s = this.store.load();
+    return s.books
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .map((book) => ({
+        ...book,
+        nodeCount: s.nodes.filter((n) => n.bookId === book.id).length,
+        doneCount: s.nodes.filter((n) => n.bookId === book.id && n.status === "done").length,
+        queuedJobs: s.jobs.filter((j) => j.bookId === book.id && (j.status === "queued" || j.status === "claimed")).length,
+      }));
+  }
+
+  getBook(bookId: string): Book {
+    const book = this.store.load().books.find((b) => b.id === bookId);
+    if (!book) fail(`book not found: ${bookId}`);
+    return book;
+  }
+
+  updateSetting(bookId: string, setting: string): Book {
+    const s = this.store.load();
+    const book = s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`);
+    book.setting = setting;
+    book.settingVersion += 1;
+    book.updatedAt = now();
+    this.store.saveBook(book);
+    // Speculative work written against the old setting is no longer trustworthy.
+    for (const job of s.jobs) {
+      if (job.bookId === bookId && job.trigger === "prefetch" && job.status === "queued") {
+        job.status = "stale";
+        job.updatedAt = now();
+        this.store.saveJob(job);
+        const node = s.nodes.find((n) => n.id === job.nodeId);
+        if (node && node.status === "queued") {
+          node.status = "stale";
+          node.updatedAt = now();
+          this.store.saveNode(node);
+        }
+      }
+    }
+    this.store.emitChange();
+    return book;
+  }
+
+  setCurrentNode(bookId: string, nodeId: string | null): void {
+    const s = this.store.load();
+    const book = s.books.find((b) => b.id === bookId);
+    if (!book) return;
+    book.currentNodeId = nodeId;
+    book.updatedAt = now();
+    this.store.saveBook(book);
+  }
+
+  // ---------- tree reads ----------
+
+  getTree(bookId: string): { book: Book; nodes: Array<StoryNode & { label: string }>; jobs: Job[]; plans: Plan[] } {
+    const s = this.store.load();
+    const book = s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`);
+    const nodes = s.nodes.filter((n) => n.bookId === bookId);
+    const labels = computeLabels(nodes);
+    return {
+      book,
+      nodes: nodes
+        .map((n) => ({ ...n, label: labels.get(n.id) ?? "?" }))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+      jobs: s.jobs.filter((j) => j.bookId === bookId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      plans: s.plans.filter((p) => p.bookId === bookId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    };
+  }
+
+  getNode(nodeId: string): StoryNode & { label: string } {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    const labels = computeLabels(s.nodes.filter((n) => n.bookId === node.bookId));
+    return { ...node, label: labels.get(node.id) ?? "?" };
+  }
+
+  private pathTo(s: State, nodeId: string): StoryNode[] {
+    const byId = new Map(s.nodes.map((n) => [n.id, n]));
+    const path: StoryNode[] = [];
+    let cur = byId.get(nodeId);
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      path.unshift(cur);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    return path;
+  }
+
+  /**
+   * The one context packet a harness needs before writing the next node.
+   * Ancestor chain only: sibling branches never leak into each other.
+   */
+  contextPack(nodeId: string | null, bookIdHint?: string): Record<string, unknown> {
+    const s = this.store.load();
+    if (nodeId === null) {
+      const book = s.books.find((b) => b.id === bookIdHint) ?? fail("bookId is required when nodeId is null");
+      return {
+        bookId: book.id,
+        bookTitle: book.title,
+        setting: book.setting,
+        settingVersion: book.settingVersion,
+        branchLore: [],
+        recap: null,
+        pathSummaries: [],
+        recentNodes: [],
+        currentState: {},
+        hooks: [],
+        needsRecap: false,
+      };
+    }
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    const book = s.books.find((b) => b.id === node.bookId) ?? fail(`book not found: ${node.bookId}`);
+    const path = this.pathTo(s, nodeId).filter((n) => n.status === "done");
+    const pathIds = new Set(path.map((n) => n.id));
+    const recaps = s.recaps
+      .filter((r) => r.bookId === book.id && pathIds.has(r.nodeId))
+      .sort((a, b) => path.findIndex((n) => n.id === b.nodeId) - path.findIndex((n) => n.id === a.nodeId));
+    const recap = recaps[0] ?? null;
+    const recapIndex = recap ? path.findIndex((n) => n.id === recap.nodeId) : -1;
+    const sinceRecap = path.slice(recapIndex + 1);
+    return {
+      bookId: book.id,
+      bookTitle: book.title,
+      setting: book.setting,
+      settingVersion: book.settingVersion,
+      branchLore: path.flatMap((n) => n.loreUpdates),
+      recap: recap ? { nodeId: recap.nodeId, text: recap.text } : null,
+      pathSummaries: sinceRecap.map((n) => ({ nodeId: n.id, title: n.title, summary: n.summary })),
+      recentNodes: path.slice(-2).map((n) => ({ nodeId: n.id, title: n.title, body: n.body })),
+      currentNodeId: node.id,
+      currentState: node.stateAfter,
+      hooks: node.hooks,
+      needsRecap: sinceRecap.length > 8,
+    };
+  }
+
+  search(bookId: string, query: string): Array<{ nodeId: string; title: string; snippet: string }> {
+    const s = this.store.load();
+    const q = query.toLowerCase();
+    const hits: Array<{ nodeId: string; title: string; snippet: string }> = [];
+    for (const n of s.nodes) {
+      if (n.bookId !== bookId || n.status !== "done") continue;
+      const hay = `${n.title}\n${n.summary}\n${n.body}`;
+      const idx = hay.toLowerCase().indexOf(q);
+      if (idx >= 0) hits.push({ nodeId: n.id, title: n.title, snippet: hay.slice(Math.max(0, idx - 40), idx + 80) });
+    }
+    return hits.slice(0, 20);
+  }
+
+  // ---------- jobs: every generation is a job ----------
+
+  createJob(input: {
+    bookId: string;
+    parentNodeId: string | null;
+    intent: string;
+    type?: NodeType;
+    trigger: Trigger;
+    priority?: number;
+    planId?: string | null;
+    depthRemaining?: number;
+  }): { job: Job; node: StoryNode; deduped: boolean } {
+    if (!input.intent?.trim()) fail("intent is required");
+    const s = this.store.load();
+    const book = s.books.find((b) => b.id === input.bookId) ?? fail(`book not found: ${input.bookId}`);
+    const parent = input.parentNodeId ? s.nodes.find((n) => n.id === input.parentNodeId) : null;
+    if (input.parentNodeId && !parent) fail(`parent node not found: ${input.parentNodeId}`);
+    if (parent && parent.bookId !== book.id) fail("parent node belongs to another book");
+
+    const dedupeKey = `${input.parentNodeId ?? "root"}::${input.intent.trim()}`;
+    const existing = s.jobs.find(
+      (j) => j.bookId === book.id && j.dedupeKey === dedupeKey && ["queued", "claimed", "done"].includes(j.status),
+    );
+    if (existing) {
+      // A click on an already-prefetching card just boosts its priority.
+      if (input.trigger === "click" && existing.status !== "done" && existing.priority < PRIORITY.click) {
+        existing.priority = PRIORITY.click;
+        existing.trigger = "click";
+        existing.updatedAt = now();
+        this.store.saveJob(existing);
+        this.store.emitChange();
+      }
+      const node = s.nodes.find((n) => n.id === existing.nodeId) ?? fail("stub node missing");
+      return { job: existing, node, deduped: true };
+    }
+
+    if (input.trigger === "prefetch") {
+      const count = s.jobs.filter((j) => j.bookId === book.id && j.trigger === "prefetch").length;
+      if (count >= this.maxPrefetchPerBook) fail(`prefetch budget exhausted for this book (${this.maxPrefetchPerBook})`);
+    }
+
+    const node: StoryNode = {
+      id: newId("node"),
+      bookId: book.id,
+      parentId: input.parentNodeId,
+      type: input.type ?? "main",
+      status: "queued",
+      intent: input.intent.trim(),
+      title: "",
+      body: "",
+      summary: "",
+      stateAfter: {},
+      hooks: [],
+      loreUpdates: [],
+      canon: input.type === "side" ? "side" : "if",
+      jobId: null,
+      depth: parent ? parent.depth + 1 : 0,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    const job: Job = {
+      id: newId("job"),
+      bookId: book.id,
+      nodeId: node.id,
+      parentNodeId: input.parentNodeId,
+      intent: input.intent.trim(),
+      type: input.type ?? "main",
+      trigger: input.trigger,
+      priority: input.priority ?? PRIORITY[input.trigger],
+      status: "queued",
+      planId: input.planId ?? null,
+      depthRemaining: input.depthRemaining ?? 0,
+      attempts: 0,
+      claimedBy: null,
+      leaseUntil: null,
+      error: null,
+      dedupeKey,
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    node.jobId = job.id;
+    this.store.saveNode(node);
+    this.store.saveJob(job);
+    this.store.emitChange();
+    return { job, node, deduped: false };
+  }
+
+  private heartbeat(s: State, workerId: string, jobId: string | null): void {
+    // Workers are tracked per book file; use the first book as registry anchor,
+    // or keep a synthetic entry when no book exists yet.
+    const bookId = s.books[0]?.id;
+    if (!bookId) return;
+    const workers = s.workers.filter((w) => w.id !== workerId);
+    workers.push({ id: workerId, lastSeenAt: now(), lastJobId: jobId });
+    this.store.saveWorkers(bookId, workers);
+  }
+
+  workerStatus(): Array<{ id: string; lastSeenAt: string; online: boolean }> {
+    const s = this.store.load();
+    const cutoff = Date.now() - 90_000;
+    const byId = new Map<string, string>();
+    for (const w of s.workers) {
+      if (!byId.has(w.id) || byId.get(w.id)! < w.lastSeenAt) byId.set(w.id, w.lastSeenAt);
+    }
+    return [...byId.entries()].map(([id, lastSeenAt]) => ({
+      id,
+      lastSeenAt,
+      online: new Date(lastSeenAt).getTime() > cutoff,
+    }));
+  }
+
+  private tryClaim(workerId: string): { job: Job; context: Record<string, unknown> } | null {
+    const s = this.store.load();
+    this.heartbeat(s, workerId, null);
+    const nowMs = Date.now();
+    const candidates = s.jobs
+      .filter(
+        (j) =>
+          j.status === "queued" ||
+          (j.status === "claimed" && j.leaseUntil !== null && new Date(j.leaseUntil).getTime() < nowMs),
+      )
+      .sort((a, b) => b.priority - a.priority || a.createdAt.localeCompare(b.createdAt));
+    const job = candidates[0];
+    if (!job) return null;
+    job.status = "claimed";
+    job.claimedBy = workerId;
+    job.leaseUntil = new Date(nowMs + this.leaseMs).toISOString();
+    job.attempts += 1;
+    job.updatedAt = now();
+    this.store.saveJob(job);
+    const node = s.nodes.find((n) => n.id === job.nodeId);
+    if (node) {
+      node.status = "claimed";
+      node.updatedAt = now();
+      this.store.saveNode(node);
+    }
+    this.heartbeat(this.store.load(), workerId, job.id);
+    this.store.emitChange();
+    return { job, context: this.contextPack(job.parentNodeId, job.bookId) };
+  }
+
+  /** Long-poll claim: the pull channel a resident harness session loops on. */
+  async taskNext(
+    workerId: string,
+    waitSeconds = 0,
+  ): Promise<{ job: Job; context: Record<string, unknown> } | null> {
+    const deadline = Date.now() + Math.min(Math.max(waitSeconds, 0), 120) * 1000;
+    for (;;) {
+      const claimed = this.tryClaim(workerId);
+      if (claimed) return claimed;
+      if (Date.now() >= deadline) return null;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  commitJob(
+    jobId: string,
+    workerId: string,
+    input: {
+      title: string;
+      body: string;
+      summary: string;
+      stateAfter: Record<string, unknown>;
+      hooks: string[];
+      loreUpdates?: string[];
+    },
+  ): { node: StoryNode; spawnedJobs: Job[] } {
+    const s = this.store.load();
+    const job = s.jobs.find((j) => j.id === jobId) ?? fail(`job not found: ${jobId}`);
+    if (job.status === "done") fail(`job already done: ${jobId}`);
+    if (job.status !== "claimed") fail(`job is not claimed (status=${job.status}); call task_next first`);
+    if (job.claimedBy !== workerId) fail(`job is claimed by ${job.claimedBy}, not ${workerId}`);
+
+    // Deterministic data-contract checks. No opinion about the writing itself.
+    const problems: string[] = [];
+    if (!input.title?.trim()) problems.push("title is required");
+    if (!input.body || input.body.trim().length < 50) problems.push("body must be at least 50 characters");
+    if (!input.summary?.trim()) problems.push("summary is required");
+    if (!input.stateAfter || typeof input.stateAfter !== "object" || Array.isArray(input.stateAfter))
+      problems.push("stateAfter must be an object");
+    if (!Array.isArray(input.hooks)) problems.push("hooks must be an array");
+    else if (job.type !== "ending" && input.hooks.filter((h) => h?.trim()).length === 0)
+      problems.push("hooks must contain at least one next-step candidate (unless type=ending)");
+    if (problems.length) fail(`commit rejected: ${problems.join("; ")}`);
+
+    const node = s.nodes.find((n) => n.id === job.nodeId) ?? fail("stub node missing");
+    node.title = input.title.trim();
+    node.body = input.body;
+    node.summary = input.summary.trim();
+    node.stateAfter = input.stateAfter;
+    node.hooks = input.hooks.map((h) => h.trim()).filter(Boolean).slice(0, 6);
+    node.loreUpdates = (input.loreUpdates ?? []).map((l) => l.trim()).filter(Boolean);
+    node.status = "done";
+    node.updatedAt = now();
+    this.store.saveNode(node);
+
+    job.status = "done";
+    job.leaseUntil = null;
+    job.error = null;
+    job.updatedAt = now();
+    this.store.saveJob(job);
+
+    const spawnedJobs = this.expandAfterCommit(job, node);
+    if (job.planId) this.refreshPlanStatus(job.planId);
+    this.store.emitChange();
+    return { node, spawnedJobs };
+  }
+
+  /**
+   * Recursion lives in the scaffold, writing lives in the harness:
+   * after a commit, plan/prefetch rules deterministically enqueue child jobs.
+   */
+  private expandAfterCommit(job: Job, node: StoryNode): Job[] {
+    if (job.depthRemaining <= 0 || node.hooks.length === 0) return [];
+    const spawned: Job[] = [];
+    if (job.planId) {
+      const s = this.store.load();
+      const plan = s.plans.find((p) => p.id === job.planId);
+      if (!plan || plan.status !== "active") return [];
+      const branching = plan.mode === "linear" ? 1 : plan.branching;
+      for (const hook of node.hooks.slice(0, branching)) {
+        if (plan.used >= plan.budget) break;
+        const { job: child, deduped } = this.createJob({
+          bookId: job.bookId,
+          parentNodeId: node.id,
+          intent: hook,
+          type: "main",
+          trigger: "bulk",
+          planId: plan.id,
+          depthRemaining: job.depthRemaining - 1,
+        });
+        if (!deduped) {
+          plan.used += 1;
+          plan.updatedAt = now();
+          this.store.savePlan(plan);
+          spawned.push(child);
+        }
+      }
+      this.refreshPlanStatus(plan.id);
+    } else if (job.trigger === "prefetch") {
+      for (const hook of node.hooks) {
+        try {
+          const { job: child, deduped } = this.createJob({
+            bookId: job.bookId,
+            parentNodeId: node.id,
+            intent: hook,
+            type: "main",
+            trigger: "prefetch",
+            priority: 40,
+            depthRemaining: job.depthRemaining - 1,
+          });
+          if (!deduped) spawned.push(child);
+        } catch {
+          break; // prefetch budget exhausted: stop speculating quietly
+        }
+      }
+    }
+    return spawned;
+  }
+
+  failJob(jobId: string, workerId: string, error: string): Job {
+    const s = this.store.load();
+    const job = s.jobs.find((j) => j.id === jobId) ?? fail(`job not found: ${jobId}`);
+    if (job.claimedBy && job.claimedBy !== workerId) fail(`job is claimed by ${job.claimedBy}`);
+    job.status = "failed";
+    job.error = error;
+    job.leaseUntil = null;
+    job.updatedAt = now();
+    this.store.saveJob(job);
+    const node = s.nodes.find((n) => n.id === job.nodeId);
+    if (node && node.status !== "done") {
+      node.status = "failed";
+      node.updatedAt = now();
+      this.store.saveNode(node);
+    }
+    if (job.planId) this.refreshPlanStatus(job.planId);
+    this.store.emitChange();
+    return job;
+  }
+
+  retryJob(jobId: string): Job {
+    const s = this.store.load();
+    const job = s.jobs.find((j) => j.id === jobId) ?? fail(`job not found: ${jobId}`);
+    if (job.status === "done") fail("job already done");
+    job.status = "queued";
+    job.claimedBy = null;
+    job.leaseUntil = null;
+    job.error = null;
+    job.priority = Math.max(job.priority, PRIORITY.click);
+    job.updatedAt = now();
+    this.store.saveJob(job);
+    const node = s.nodes.find((n) => n.id === job.nodeId);
+    if (node && node.status !== "done") {
+      node.status = "queued";
+      node.updatedAt = now();
+      this.store.saveNode(node);
+    }
+    this.store.emitChange();
+    return job;
+  }
+
+  cancelJob(jobId: string): Job {
+    const s = this.store.load();
+    const job = s.jobs.find((j) => j.id === jobId) ?? fail(`job not found: ${jobId}`);
+    if (job.status === "done") fail("job already done");
+    job.status = "cancelled";
+    job.leaseUntil = null;
+    job.updatedAt = now();
+    this.store.saveJob(job);
+    const node = s.nodes.find((n) => n.id === job.nodeId);
+    if (node && node.status !== "done") {
+      node.status = "cancelled";
+      node.updatedAt = now();
+      this.store.saveNode(node);
+    }
+    if (job.planId) this.refreshPlanStatus(job.planId);
+    this.store.emitChange();
+    return job;
+  }
+
+  // ---------- trigger policy: reading prefetch ----------
+
+  /**
+   * Called by the reader when the user opens a node. Speculatively enqueues
+   * generation for every reachable hook card, depth-limited and deduped.
+   */
+  viewNode(nodeId: string, options: { prefetch?: boolean; prefetchDepth?: number } = {}): { node: StoryNode; prefetchJobs: Job[] } {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    this.setCurrentNode(node.bookId, node.id);
+    const prefetchJobs: Job[] = [];
+    if (options.prefetch !== false && node.status === "done") {
+      const depth = Math.max(1, Math.min(options.prefetchDepth ?? 1, 3));
+      for (const hook of node.hooks) {
+        try {
+          const { job, deduped } = this.createJob({
+            bookId: node.bookId,
+            parentNodeId: node.id,
+            intent: hook,
+            type: "main",
+            trigger: "prefetch",
+            depthRemaining: depth - 1,
+          });
+          if (!deduped) prefetchJobs.push(job);
+        } catch {
+          break;
+        }
+      }
+    }
+    return { node, prefetchJobs };
+  }
+
+  // ---------- bulk plans ----------
+
+  createPlan(input: {
+    bookId: string;
+    fromNodeId: string | null;
+    mode: PlanMode;
+    intent?: string;
+    depth?: number;
+    branching?: number;
+    budget?: number;
+  }): { plan: Plan; jobs: Job[]; estimate: number } {
+    const s = this.store.load();
+    const book = s.books.find((b) => b.id === input.bookId) ?? fail(`book not found: ${input.bookId}`);
+    const from = input.fromNodeId ? s.nodes.find((n) => n.id === input.fromNodeId) : null;
+    if (input.fromNodeId && !from) fail(`node not found: ${input.fromNodeId}`);
+    const depth = Math.max(1, Math.min(input.depth ?? 3, 30));
+    const branching = input.mode === "linear" ? 1 : Math.max(1, Math.min(input.branching ?? 3, 6));
+    const estimate =
+      input.mode === "linear" ? depth : input.mode === "tree" ? estimateTreeNodes(depth, branching) : 0;
+    const budget = Math.max(1, Math.min(input.budget ?? (estimate || 50), 1000));
+
+    const plan: Plan = {
+      id: newId("plan"),
+      bookId: book.id,
+      fromNodeId: input.fromNodeId,
+      mode: input.mode,
+      intent: input.intent?.trim() ?? "",
+      depth,
+      branching,
+      budget,
+      used: 0,
+      status: "active",
+      createdAt: now(),
+      updatedAt: now(),
+    };
+    this.store.savePlan(plan);
+
+    const jobs: Job[] = [];
+    const enqueue = (parentNodeId: string | null, intent: string, depthRemaining: number) => {
+      if (plan.used >= plan.budget) return;
+      const { job, deduped } = this.createJob({
+        bookId: book.id,
+        parentNodeId,
+        intent,
+        type: "main",
+        trigger: "bulk",
+        planId: plan.id,
+        depthRemaining,
+      });
+      if (!deduped) {
+        plan.used += 1;
+        plan.updatedAt = now();
+        this.store.savePlan(plan);
+        jobs.push(job);
+      }
+    };
+
+    if (input.mode === "frontier") {
+      const childrenIntents = new Set(
+        s.nodes.filter((n) => n.bookId === book.id && n.parentId).map((n) => `${n.parentId}::${n.intent}`),
+      );
+      for (const n of s.nodes) {
+        if (n.bookId !== book.id || n.status !== "done") continue;
+        for (const hook of n.hooks) {
+          if (!childrenIntents.has(`${n.id}::${hook}`)) enqueue(n.id, hook, 0);
+        }
+      }
+    } else if (from && from.status === "done" && from.hooks.length > 0 && !plan.intent) {
+      for (const hook of from.hooks.slice(0, branching)) enqueue(from.id, hook, depth - 1);
+    } else {
+      enqueue(input.fromNodeId, plan.intent || "继续推进故事", depth - 1);
+    }
+
+    this.refreshPlanStatus(plan.id);
+    this.store.emitChange();
+    const fresh = this.store.load().plans.find((p) => p.id === plan.id) ?? plan;
+    return { plan: fresh, jobs, estimate: estimate || jobs.length };
+  }
+
+  private refreshPlanStatus(planId: string): void {
+    const s = this.store.load();
+    const plan = s.plans.find((p) => p.id === planId);
+    if (!plan || plan.status !== "active") return;
+    const active = s.jobs.some(
+      (j) => j.planId === planId && (j.status === "queued" || j.status === "claimed"),
+    );
+    if (!active) {
+      plan.status = "done";
+      plan.updatedAt = now();
+      this.store.savePlan(plan);
+    }
+  }
+
+  setPlanStatus(planId: string, status: "paused" | "cancelled" | "active"): Plan {
+    const s = this.store.load();
+    const plan = s.plans.find((p) => p.id === planId) ?? fail(`plan not found: ${planId}`);
+    plan.status = status;
+    plan.updatedAt = now();
+    this.store.savePlan(plan);
+    if (status === "cancelled") {
+      for (const job of s.jobs) {
+        if (job.planId === planId && (job.status === "queued" || job.status === "claimed")) {
+          this.cancelJob(job.id);
+        }
+      }
+    }
+    this.store.emitChange();
+    return plan;
+  }
+
+  // ---------- canon, recap, export ----------
+
+  markCanon(nodeId: string, canon: CanonStatus): StoryNode {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    node.canon = canon;
+    node.updatedAt = now();
+    this.store.saveNode(node);
+    this.store.emitChange();
+    return node;
+  }
+
+  createRecap(nodeId: string, text: string): Recap {
+    if (!text?.trim()) fail("recap text is required");
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    const recap: Recap = { id: newId("recap"), bookId: node.bookId, nodeId, text: text.trim(), createdAt: now() };
+    this.store.saveRecap(recap);
+    this.store.emitChange();
+    return recap;
+  }
+
+  exportPath(nodeId: string): string {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    const book = s.books.find((b) => b.id === node.bookId);
+    const path = this.pathTo(s, nodeId).filter((n) => n.status === "done");
+    const labels = computeLabels(s.nodes.filter((n) => n.bookId === node.bookId));
+    const parts = [`# ${book?.title ?? "未命名"}`];
+    for (const n of path) {
+      parts.push(`\n## ${labels.get(n.id) ?? ""} ${n.title}\n\n${n.body}`);
+    }
+    return parts.join("\n") + "\n";
+  }
+
+  queueSummary(): { queued: number; claimed: number; workers: ReturnType<Treebook["workerStatus"]> } {
+    const s = this.store.load();
+    return {
+      queued: s.jobs.filter((j) => j.status === "queued").length,
+      claimed: s.jobs.filter((j) => j.status === "claimed").length,
+      workers: this.workerStatus(),
+    };
+  }
+}

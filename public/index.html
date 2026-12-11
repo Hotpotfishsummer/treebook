@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>treebook · 树形电子书</title>
+<style>
+  :root { color-scheme: dark; --bg:#14161a; --panel:#1c1f26; --line:#2c3038; --text:#e8e6e1; --muted:#9a978f; --accent:#d9a441; --ok:#7fb069; --bad:#c1666b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Noto Serif SC", "Songti SC", serif; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:16px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); font-family: system-ui, sans-serif; font-size:14px; flex-wrap:wrap; }
+  header b { color:var(--accent); font-size:17px; }
+  .status { color:var(--muted); } .status .on { color:var(--ok); } .status .off { color:var(--bad); }
+  main { display:grid; grid-template-columns: 300px 1fr 300px; gap:0; height: calc(100vh - 49px); }
+  aside { border-right:1px solid var(--line); overflow-y:auto; padding:12px; font-family: system-ui, sans-serif; font-size:14px; }
+  aside.right { border-right:none; border-left:1px solid var(--line); }
+  section.read { overflow-y:auto; padding:28px 40px; }
+  h2 { font-size:15px; color:var(--muted); margin:18px 0 8px; font-family: system-ui, sans-serif; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; font-size:14px; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); color:#1a1405; border-color:var(--accent); font-weight:600; }
+  input, textarea, select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; margin:4px 0 10px; font-size:14px; }
+  textarea { min-height:110px; }
+  .book, .tnode { padding:7px 9px; border-radius:8px; cursor:pointer; }
+  .book:hover, .tnode:hover { background:var(--panel); }
+  .book.active, .tnode.active { background:var(--panel); outline:1px solid var(--accent); }
+  .tnode .lbl { color:var(--accent); font-family:ui-monospace, monospace; margin-right:6px; }
+  .tnode .st { color:var(--muted); font-size:12px; margin-left:6px; }
+  .tnode.done .st { color:var(--ok); } .tnode.failed .st, .tnode.stale .st { color:var(--bad); }
+  .canon { color:var(--accent); font-size:12px; }
+  article h1 { font-size:26px; margin:0 0 6px; }
+  article .meta { color:var(--muted); font-family:system-ui,sans-serif; font-size:13px; margin-bottom:20px; }
+  article .body { font-size:18px; line-height:1.95; white-space:pre-wrap; max-width:760px; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; margin:26px 0; max-width:900px; }
+  .card { border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--panel); cursor:pointer; font-family:system-ui,sans-serif; }
+  .card:hover { border-color:var(--accent); }
+  .card .tag { font-size:12px; color:var(--muted); margin-top:8px; }
+  .card.done .tag { color:var(--ok); } .card.busy .tag { color:var(--accent); } .card.failed .tag { color:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; } .row > * { flex:1; } .row button { flex:0 0 auto; }
+  .small { font-size:12px; color:var(--muted); font-family:system-ui,sans-serif; }
+  pre { white-space:pre-wrap; font-size:12px; background:var(--panel); padding:10px; border-radius:8px; max-height:260px; overflow:auto; }
+  label { font-size:13px; color:var(--muted); font-family:system-ui,sans-serif; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; height:auto; } aside { border:none; } section.read { padding:20px; } }
+</style>
+</head>
+<body>
+<header>
+  <b>treebook</b>
+  <span class="status" id="workerStatus">worker: …</span>
+  <span class="status" id="queueStatus"></span>
+  <label><input type="checkbox" id="prefetchToggle" checked style="width:auto"> 阅读时自动预生成后续</label>
+  <label>深度 <select id="prefetchDepth" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option></select></label>
+</header>
+<main>
+  <aside>
+    <h2>书架</h2>
+    <div id="books"></div>
+    <h2>新建一本书</h2>
+    <input id="newTitle" placeholder="书名">
+    <textarea id="newSetting" placeholder="设定包：世界规则 / 人物 / 地点 / 文风 / 偏好与禁忌"></textarea>
+    <input id="newOpening" placeholder="开篇走向（可选，自动排队生成）">
+    <button class="primary" id="createBook">创建</button>
+    <h2>故事树</h2>
+    <div id="tree"></div>
+  </aside>
+
+  <section class="read" id="reader">
+    <p class="small">从左侧选一本书，或新建一本。写作由你的外部 harness 通过 MCP 完成；点击走向卡即触发生成。</p>
+  </section>
+
+  <aside class="right">
+    <h2>自定义走向</h2>
+    <input id="customIntent" placeholder="比如：跳到三年后，她已是站长">
+    <div class="row">
+      <select id="customType">
+        <option value="main">主线</option><option value="side">旁枝</option>
+        <option value="jump">跳节</option><option value="ending">结局</option>
+      </select>
+      <button id="customGo">生成</button>
+    </div>
+    <h2>一键展开</h2>
+    <label>模式</label>
+    <select id="planMode">
+      <option value="linear">线性续写 N 章</option>
+      <option value="tree">树状展开 深度×分支</option>
+      <option value="frontier">补齐所有未生成卡片</option>
+    </select>
+    <div class="row">
+      <span><label>深度/章数</label><input id="planDepth" type="number" value="5" min="1" max="30"></span>
+      <span><label>分支</label><input id="planBranching" type="number" value="3" min="1" max="6"></span>
+    </div>
+    <input id="planIntent" placeholder="方向指令（可选）">
+    <div class="small" id="planEstimate"></div>
+    <button class="primary" id="planGo" style="margin-top:8px">拉起生成任务</button>
+    <div id="plans"></div>
+    <h2>当前状态快照</h2>
+    <pre id="stateBox">—</pre>
+    <h2>设定包</h2>
+    <textarea id="settingBox"></textarea>
+    <button id="saveSetting">保存设定（旧预生成将作废）</button>
+    <h2>导出</h2>
+    <button id="exportBtn">导出当前路径为 Markdown</button>
+    <button id="canonBtn">标为正史主线</button>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let bookId = localStorage.getItem("tb-book") || null;
+let nodeId = localStorage.getItem("tb-node") || null;
+let tree = null;
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body) } : undefined);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const statusText = { queued:"排队中", claimed:"生成中…", done:"已生成", failed:"失败", cancelled:"已取消", stale:"已作废" };
+
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    const online = s.workers.filter(w => w.online);
+    $("workerStatus").innerHTML = online.length
+      ? `worker: <span class="on">● ${online.map(w=>esc(w.id)).join(", ")}</span>`
+      : `worker: <span class="off">● 离线（请启动你的 harness 并让它调用 task_next）</span>`;
+    $("queueStatus").textContent = `队列 ${s.queued} · 生成中 ${s.claimed}`;
+  } catch {}
+}
+
+async function refreshBooks() {
+  const books = await api("/api/books");
+  $("books").innerHTML = books.map(b =>
+    `<div class="book ${b.id===bookId?"active":""}" data-id="${b.id}"><b>${esc(b.title)}</b>
+     <div class="small">${b.doneCount}/${b.nodeCount} 节 · 队列 ${b.queuedJobs}</div></div>`).join("") || '<div class="small">还没有书</div>';
+  document.querySelectorAll(".book").forEach(el => el.onclick = () => { bookId = el.dataset.id; nodeId = null; persist(); refreshAll(); });
+  if (!bookId && books.length) bookId = books[0].id;
+}
+
+function persist() { localStorage.setItem("tb-book", bookId || ""); localStorage.setItem("tb-node", nodeId || ""); }
+
+async function refreshTree() {
+  if (!bookId) { tree = null; $("tree").innerHTML = ""; return; }
+  tree = await api(`/api/books/${bookId}/tree`);
+  if (!nodeId) nodeId = tree.book.currentNodeId || tree.nodes.find(n => n.status === "done")?.id || tree.nodes[0]?.id || null;
+  $("settingBox").value = tree.book.setting;
+  const byParent = new Map();
+  for (const n of tree.nodes) { const a = byParent.get(n.parentId) || []; a.push(n); byParent.set(n.parentId, a); }
+  const render = (parentId, depth) => (byParent.get(parentId) || []).map(n =>
+    `<div class="tnode ${n.status} ${n.id===nodeId?"active":""}" data-id="${n.id}" style="margin-left:${depth*16}px">
+       <span class="lbl">${esc(n.label)}</span>${esc(n.title || n.intent)}
+       <span class="st">${statusText[n.status] || n.status}</span>
+       ${n.canon==="mainline" ? '<span class="canon">正史</span>' : ""}${n.type!=="main" ? `<span class="st">${n.type}</span>` : ""}
+     </div>` + render(n.id, depth+1)).join("");
+  $("tree").innerHTML = render(null, 0) || '<div class="small">树是空的，从开篇走向开始</div>';
+  document.querySelectorAll(".tnode").forEach(el => el.onclick = () => openNode(el.dataset.id));
+  $("plans").innerHTML = tree.plans.map(p =>
+    `<div class="small" style="margin-top:8px">${p.mode} · ${p.status} · 用量 ${p.used}/${p.budget}
+     ${p.status==="active" ? `<button data-plan="${p.id}" data-act="paused">暂停</button> <button data-plan="${p.id}" data-act="cancelled">取消</button>` : ""}
+     ${p.status==="paused" ? `<button data-plan="${p.id}" data-act="active">继续</button>` : ""}</div>`).join("");
+  document.querySelectorAll("[data-plan]").forEach(el => el.onclick = async () => {
+    await api(`/api/plans/${el.dataset.plan}/status`, { status: el.dataset.act }); refreshAll();
+  });
+  renderReader();
+}
+
+function currentNode() { return tree?.nodes.find(n => n.id === nodeId) || null; }
+
+function renderReader() {
+  const n = currentNode();
+  if (!n) { $("reader").innerHTML = '<p class="small">还没有节点。新建书时填开篇走向，或在右侧用自定义走向生成第一节。</p>'; $("stateBox").textContent = "—"; return; }
+  $("stateBox").textContent = JSON.stringify(n.stateAfter, null, 2);
+  if (n.status !== "done") {
+    const job = tree.jobs.find(j => j.nodeId === n.id);
+    $("reader").innerHTML = `<article><h1>${esc(n.label)} · ${esc(n.intent)}</h1>
+      <div class="meta">${statusText[n.status]}${job?.error ? "：" + esc(job.error) : ""}</div>
+      <p class="body">${n.status==="failed"||n.status==="cancelled"||n.status==="stale"
+        ? `<button class="primary" id="retryBtn">重新生成</button>`
+        : "你的 harness 正在写这一节（或正在排队等它上线）。写完会自动出现在这里。"}</p></article>`;
+    const rb = $("retryBtn");
+    if (rb && job) rb.onclick = async () => { await api(`/api/jobs/${job.id}/retry`, {}); refreshAll(); };
+    return;
+  }
+  const childFor = (hook) => tree.nodes.find(c => c.parentId === n.id && c.intent === hook);
+  const cards = n.hooks.map(hook => {
+    const c = childFor(hook);
+    const cls = !c ? "" : c.status === "done" ? "done" : (c.status === "failed" || c.status === "stale" || c.status === "cancelled") ? "failed" : "busy";
+    const tag = !c ? "点击生成 →" : c.status === "done" ? `${c.label} 已生成，点击阅读 →` : statusText[c.status];
+    return `<div class="card ${cls}" data-hook="${esc(hook)}"><div>${esc(hook)}</div><div class="tag">${tag}</div></div>`;
+  }).join("");
+  $("reader").innerHTML = `<article>
+    <h1>${esc(n.label)} · ${esc(n.title)}</h1>
+    <div class="meta">走向：${esc(n.intent)}${n.summary ? " · " + esc(n.summary) : ""}</div>
+    <div class="body">${esc(n.body)}</div>
+    <h2>接下来去哪？</h2><div class="cards">${cards || '<span class="small">没有走向卡（结局？）</span>'}</div>
+  </article>`;
+  document.querySelectorAll(".card").forEach(el => el.onclick = async () => {
+    const hook = el.dataset.hook;
+    const c = childFor(hook);
+    if (c && c.status === "done") return openNode(c.id);
+    if (c && (c.status === "failed" || c.status === "stale" || c.status === "cancelled")) {
+      const job = tree.jobs.find(j => j.nodeId === c.id);
+      if (job) await api(`/api/jobs/${job.id}/retry`, {});
+      return openNode(c.id);
+    }
+    const { node } = await api(`/api/books/${bookId}/jobs`, { parentNodeId: n.id, intent: hook, trigger: "click" });
+    openNode(node.id);
+  });
+}
+
+async function openNode(id) {
+  nodeId = id; persist();
+  // Reading a node is the intent signal: speculatively generate its reachable hooks.
+  try {
+    await api(`/api/nodes/${id}/view`, {
+      prefetch: $("prefetchToggle").checked,
+      prefetchDepth: Number($("prefetchDepth").value),
+    });
+  } catch {}
+  refreshAll();
+}
+
+async function refreshAll() { await refreshStatus(); await refreshBooks(); await refreshTree(); }
+
+$("createBook").onclick = async () => {
+  try {
+    const { book, openingJob } = await api("/api/books", {
+      title: $("newTitle").value, setting: $("newSetting").value, openingIntent: $("newOpening").value || undefined,
+    });
+    bookId = book.id; nodeId = openingJob?.nodeId || null; persist(); refreshAll();
+  } catch (e) { alert(e.message); }
+};
+$("customGo").onclick = async () => {
+  if (!bookId) return alert("先选一本书");
+  try {
+    const { node } = await api(`/api/books/${bookId}/jobs`, {
+      parentNodeId: nodeId, intent: $("customIntent").value, type: $("customType").value, trigger: "click",
+    });
+    openNode(node.id);
+  } catch (e) { alert(e.message); }
+};
+function planEstimate() {
+  const mode = $("planMode").value, d = Number($("planDepth").value), b = Number($("planBranching").value);
+  let n = d;
+  if (mode === "tree") { n = 0; let lvl = 1; for (let i = 0; i < d; i++) { lvl *= b; n += lvl; } }
+  $("planEstimate").textContent = mode === "frontier" ? "生成当前所有未生成的走向卡" : `预计生成约 ${n} 节（预算上限同此数）`;
+}
+["planMode","planDepth","planBranching"].forEach(id => $(id).oninput = planEstimate);
+planEstimate();
+$("planGo").onclick = async () => {
+  if (!bookId) return alert("先选一本书");
+  try {
+    await api(`/api/books/${bookId}/plans`, {
+      fromNodeId: nodeId, mode: $("planMode").value,
+      depth: Number($("planDepth").value), branching: Number($("planBranching").value),
+      intent: $("planIntent").value || undefined,
+    });
+    refreshAll();
+  } catch (e) { alert(e.message); }
+};
+$("saveSetting").onclick = async () => { await api(`/api/books/${bookId}/setting`, { setting: $("settingBox").value }); refreshAll(); };
+$("exportBtn").onclick = () => { if (nodeId) location.href = `/api/nodes/${nodeId}/export`; };
+$("canonBtn").onclick = async () => { if (nodeId) { await api(`/api/nodes/${nodeId}/canon`, { canon: "mainline" }); refreshAll(); } };
+
+refreshAll();
+const es = new EventSource("/api/events");
+let timer = null;
+es.addEventListener("change", () => { clearTimeout(timer); timer = setTimeout(refreshAll, 250); });
+setInterval(refreshStatus, 5000);
+</script>
+</body>
+</html>
