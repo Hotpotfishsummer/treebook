@@ -457,7 +457,12 @@ export class Treebook {
     const existing = input.forceNew
       ? undefined
       : s.jobs.find(
-          (j) => j.bookId === book.id && j.dedupeKey === dedupeKey && ["queued", "claimed", "done"].includes(j.status),
+          (j) =>
+            j.bookId === book.id &&
+            // v0.1 jobs have no modifier suffix in their dedupe key
+            (j.dedupeKey === dedupeKey ||
+              (modifier === "" && j.dedupeKey === `${input.parentNodeId ?? "root"}::${input.intent.trim()}`)) &&
+            ["queued", "claimed", "done"].includes(j.status),
         );
     if (existing) {
       // A click on an already-prefetching card just boosts its priority.
