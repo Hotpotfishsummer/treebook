@@ -6,11 +6,52 @@ export type JobStatus = "queued" | "claimed" | "done" | "failed" | "cancelled" |
 export type PlanMode = "linear" | "tree" | "frontier";
 export type PlanStatus = "active" | "done" | "paused" | "cancelled";
 
+export interface SettingSections {
+  synopsis: string;
+  world: string;
+  characters: string;
+  places: string;
+  style: string;
+  outline: string;
+}
+
+export interface StyleProfile {
+  genre: string;
+  pov: string;
+  tense: string;
+  tone: string;
+  pace: string;
+  dialogue: string;
+  chapterLength: string;
+}
+
+export interface BookRules {
+  must: string[];
+  never: string[];
+}
+
+/** Keyword-activated lore entry, NovelAI lorebook / SillyTavern World Info style. */
+export interface LoreEntry {
+  id: string;
+  title: string;
+  category: string;
+  keys: string[];
+  content: string;
+  always: boolean;
+  enabled: boolean;
+}
+
 export interface Book {
   id: string;
   title: string;
-  /** The setting pack: world rules, characters, places, style, preferences. Free-form markdown. */
+  /** Composed setting pack markdown, kept in sync with settingSections. */
   setting: string;
+  settingSections: SettingSections;
+  styleProfile: StyleProfile;
+  rules: BookRules;
+  /** Short, strong, immediate steering note (author's note). */
+  authorNote: string;
+  loreEntries: LoreEntry[];
   settingVersion: number;
   currentNodeId: string | null;
   createdAt: string;
@@ -35,6 +76,8 @@ export interface StoryNode {
   /** Branch-local setting additions discovered while writing this node. */
   loreUpdates: string[];
   canon: CanonStatus;
+  favorite: boolean;
+  edited: boolean;
   jobId: string | null;
   depth: number;
   createdAt: string;
@@ -48,6 +91,8 @@ export interface Job {
   nodeId: string;
   parentNodeId: string | null;
   intent: string;
+  /** Optional generation modifier chip, e.g. 细写 / 快进 / 换视角. Part of the dedupe key. */
+  modifier: string;
   type: NodeType;
   trigger: Trigger;
   priority: number;

@@ -5,42 +5,57 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>treebook · 树形电子书</title>
 <style>
-  :root { color-scheme: dark; --bg:#14161a; --panel:#1c1f26; --line:#2c3038; --text:#e8e6e1; --muted:#9a978f; --accent:#d9a441; --ok:#7fb069; --bad:#c1666b; }
+  :root { --bg:#14161a; --panel:#1c1f26; --line:#2c3038; --text:#e8e6e1; --muted:#9a978f; --accent:#d9a441; --ok:#7fb069; --bad:#c1666b; --read-size:18px; }
+  body[data-theme="sepia"] { --bg:#f3ead8; --panel:#ece0c8; --line:#d8c9a8; --text:#3a3226; --muted:#7a6f5c; }
+  body[data-theme="light"] { --bg:#fafafa; --panel:#f0f0f0; --line:#ddd; --text:#222; --muted:#777; }
   * { box-sizing: border-box; }
-  body { margin:0; font-family: "Noto Serif SC", "Songti SC", serif; background:var(--bg); color:var(--text); }
-  header { display:flex; gap:16px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line); font-family: system-ui, sans-serif; font-size:14px; flex-wrap:wrap; }
+  body { margin:0; font-family:"Noto Serif SC","Songti SC",serif; background:var(--bg); color:var(--text); }
+  header { display:flex; gap:14px; align-items:center; padding:9px 16px; border-bottom:1px solid var(--line); font-family:system-ui,sans-serif; font-size:14px; flex-wrap:wrap; }
   header b { color:var(--accent); font-size:17px; }
   .status { color:var(--muted); } .status .on { color:var(--ok); } .status .off { color:var(--bad); }
-  main { display:grid; grid-template-columns: 300px 1fr 300px; gap:0; height: calc(100vh - 49px); }
-  aside { border-right:1px solid var(--line); overflow-y:auto; padding:12px; font-family: system-ui, sans-serif; font-size:14px; }
+  main { display:grid; grid-template-columns:300px 1fr 330px; height:calc(100vh - 47px); }
+  aside { border-right:1px solid var(--line); overflow-y:auto; padding:12px; font-family:system-ui,sans-serif; font-size:14px; }
   aside.right { border-right:none; border-left:1px solid var(--line); }
-  section.read { overflow-y:auto; padding:28px 40px; }
-  h2 { font-size:15px; color:var(--muted); margin:18px 0 8px; font-family: system-ui, sans-serif; }
-  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 12px; cursor:pointer; font-size:14px; }
+  section.read { overflow-y:auto; padding:26px 40px; }
+  h2 { font-size:15px; color:var(--muted); margin:18px 0 8px; font-family:system-ui,sans-serif; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 11px; cursor:pointer; font-size:13px; }
   button:hover { border-color:var(--accent); }
   button.primary { background:var(--accent); color:#1a1405; border-color:var(--accent); font-weight:600; }
-  input, textarea, select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; margin:4px 0 10px; font-size:14px; }
-  textarea { min-height:110px; }
+  button.danger:hover { border-color:var(--bad); color:var(--bad); }
+  input, textarea, select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 8px; margin:3px 0 9px; font-size:14px; }
+  textarea { min-height:74px; }
   .book, .tnode { padding:7px 9px; border-radius:8px; cursor:pointer; }
   .book:hover, .tnode:hover { background:var(--panel); }
   .book.active, .tnode.active { background:var(--panel); outline:1px solid var(--accent); }
-  .tnode .lbl { color:var(--accent); font-family:ui-monospace, monospace; margin-right:6px; }
+  .tnode .lbl { color:var(--accent); font-family:ui-monospace,monospace; margin-right:6px; }
   .tnode .st { color:var(--muted); font-size:12px; margin-left:6px; }
   .tnode.done .st { color:var(--ok); } .tnode.failed .st, .tnode.stale .st { color:var(--bad); }
-  .canon { color:var(--accent); font-size:12px; }
+  .canon { color:var(--accent); font-size:12px; } .fav { color:var(--accent); }
+  .crumbs { font-family:system-ui,sans-serif; font-size:13px; color:var(--muted); margin-bottom:14px; }
+  .crumbs a { color:var(--muted); cursor:pointer; text-decoration:none; } .crumbs a:hover { color:var(--accent); }
   article h1 { font-size:26px; margin:0 0 6px; }
-  article .meta { color:var(--muted); font-family:system-ui,sans-serif; font-size:13px; margin-bottom:20px; }
-  article .body { font-size:18px; line-height:1.95; white-space:pre-wrap; max-width:760px; }
-  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; margin:26px 0; max-width:900px; }
+  article .meta { color:var(--muted); font-family:system-ui,sans-serif; font-size:13px; margin-bottom:14px; }
+  article .body { font-size:var(--read-size); line-height:1.95; white-space:pre-wrap; max-width:760px; }
+  .actions { display:flex; gap:7px; flex-wrap:wrap; margin:10px 0 18px; font-family:system-ui,sans-serif; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; margin:16px 0 26px; max-width:900px; }
   .card { border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--panel); cursor:pointer; font-family:system-ui,sans-serif; }
   .card:hover { border-color:var(--accent); }
   .card .tag { font-size:12px; color:var(--muted); margin-top:8px; }
   .card.done .tag { color:var(--ok); } .card.busy .tag { color:var(--accent); } .card.failed .tag { color:var(--bad); }
+  .card .key { float:right; color:var(--muted); font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 5px; }
+  .chips { display:flex; gap:7px; flex-wrap:wrap; margin:8px 0 4px; font-family:system-ui,sans-serif; }
+  .chip { border:1px solid var(--line); border-radius:999px; padding:4px 12px; cursor:pointer; font-size:13px; background:var(--panel); }
+  .chip.on { background:var(--accent); color:#1a1405; border-color:var(--accent); font-weight:600; }
   .row { display:flex; gap:8px; align-items:center; } .row > * { flex:1; } .row button { flex:0 0 auto; }
   .small { font-size:12px; color:var(--muted); font-family:system-ui,sans-serif; }
-  pre { white-space:pre-wrap; font-size:12px; background:var(--panel); padding:10px; border-radius:8px; max-height:260px; overflow:auto; }
+  pre { white-space:pre-wrap; font-size:12px; background:var(--panel); padding:10px; border-radius:8px; max-height:420px; overflow:auto; }
   label { font-size:13px; color:var(--muted); font-family:system-ui,sans-serif; }
-  @media (max-width: 1000px) { main { grid-template-columns: 1fr; height:auto; } aside { border:none; } section.read { padding:20px; } }
+  .tabs { display:flex; gap:4px; flex-wrap:wrap; margin-bottom:10px; }
+  .tabs button.on { background:var(--accent); color:#1a1405; border-color:var(--accent); font-weight:600; }
+  .lore-item, .job-item { border:1px solid var(--line); border-radius:10px; padding:9px 11px; margin-bottom:8px; background:var(--panel); }
+  .lore-item .keys { color:var(--accent); font-size:12px; }
+  .hidden { display:none !important; }
+  @media (max-width:1000px) { main { grid-template-columns:1fr; height:auto; } aside { border:none; } section.read { padding:20px; } }
 </style>
 </head>
 <body>
@@ -48,8 +63,11 @@
   <b>treebook</b>
   <span class="status" id="workerStatus">worker: …</span>
   <span class="status" id="queueStatus"></span>
-  <label><input type="checkbox" id="prefetchToggle" checked style="width:auto"> 阅读时自动预生成后续</label>
+  <label><input type="checkbox" id="prefetchToggle" checked style="width:auto"> 阅读时自动预生成</label>
   <label>深度 <select id="prefetchDepth" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option></select></label>
+  <span style="flex:1"></span>
+  <button id="fontMinus">A-</button><button id="fontPlus">A+</button>
+  <select id="themeSel" style="width:auto;margin:0"><option value="dark">深色</option><option value="sepia">护眼</option><option value="light">浅色</option></select>
 </header>
 <main>
   <aside>
@@ -57,50 +75,111 @@
     <div id="books"></div>
     <h2>新建一本书</h2>
     <input id="newTitle" placeholder="书名">
-    <textarea id="newSetting" placeholder="设定包：世界规则 / 人物 / 地点 / 文风 / 偏好与禁忌"></textarea>
+    <textarea id="newSetting" placeholder="设定：世界 / 人物 / 文风（建好后可在右侧「设定」页细拆）"></textarea>
     <input id="newOpening" placeholder="开篇走向（可选，自动排队生成）">
     <button class="primary" id="createBook">创建</button>
-    <h2>故事树</h2>
+    <h2>故事树 <span class="small" id="statsLine"></span></h2>
+    <input id="treeSearch" placeholder="搜索节点标题/走向…">
+    <label><input type="checkbox" id="favOnly" style="width:auto"> 只看收藏 ★</label>
     <div id="tree"></div>
   </aside>
 
   <section class="read" id="reader">
-    <p class="small">从左侧选一本书，或新建一本。写作由你的外部 harness 通过 MCP 完成；点击走向卡即触发生成。</p>
+    <p class="small">从左侧选一本书，或新建一本。写作由你的外部 harness 通过 MCP 完成；点击走向卡即触发生成。快捷键：1-6 选卡，← 父节点，→ 首个子节点，↑↓ 兄弟节点。</p>
   </section>
 
   <aside class="right">
-    <h2>自定义走向</h2>
-    <input id="customIntent" placeholder="比如：跳到三年后，她已是站长">
-    <div class="row">
-      <select id="customType">
-        <option value="main">主线</option><option value="side">旁枝</option>
-        <option value="jump">跳节</option><option value="ending">结局</option>
+    <div class="tabs" id="tabs">
+      <button data-tab="go" class="on">走向</button>
+      <button data-tab="setting">设定</button>
+      <button data-tab="lore">词条</button>
+      <button data-tab="queue">队列</button>
+      <button data-tab="context">上下文</button>
+    </div>
+
+    <div class="tabpage" id="tab-go">
+      <h2>自定义走向</h2>
+      <input id="customIntent" placeholder="比如：跳到三年后，她已是站长">
+      <div class="row">
+        <select id="customType">
+          <option value="main">主线</option><option value="side">旁枝</option>
+          <option value="jump">跳节</option><option value="ending">结局</option>
+        </select>
+        <button id="customGo">生成</button>
+      </div>
+      <h2>一键展开</h2>
+      <label>模式</label>
+      <select id="planMode">
+        <option value="linear">线性续写 N 章</option>
+        <option value="tree">树状展开 深度×分支</option>
+        <option value="frontier">补齐所有未生成卡片</option>
       </select>
-      <button id="customGo">生成</button>
+      <div class="row">
+        <span><label>深度/章数</label><input id="planDepth" type="number" value="5" min="1" max="30"></span>
+        <span><label>分支</label><input id="planBranching" type="number" value="3" min="1" max="6"></span>
+      </div>
+      <input id="planIntent" placeholder="方向指令（可选）">
+      <div class="small" id="planEstimate"></div>
+      <button class="primary" id="planGo" style="margin-top:8px">拉起生成任务</button>
+      <div id="plans"></div>
+      <h2>当前状态快照</h2>
+      <pre id="stateBox">—</pre>
+      <h2>导出</h2>
+      <button id="exportBtn">导出当前路径为 Markdown</button>
     </div>
-    <h2>一键展开</h2>
-    <label>模式</label>
-    <select id="planMode">
-      <option value="linear">线性续写 N 章</option>
-      <option value="tree">树状展开 深度×分支</option>
-      <option value="frontier">补齐所有未生成卡片</option>
-    </select>
-    <div class="row">
-      <span><label>深度/章数</label><input id="planDepth" type="number" value="5" min="1" max="30"></span>
-      <span><label>分支</label><input id="planBranching" type="number" value="3" min="1" max="6"></span>
+
+    <div class="tabpage hidden" id="tab-setting">
+      <h2>作者注（短期强 steering）</h2>
+      <textarea id="authorNote" placeholder="一两句：这一段往哪走、什么氛围。影响最强，保持短。"></textarea>
+      <h2>设定分节</h2>
+      <label>梗概</label><textarea data-section="synopsis"></textarea>
+      <label>世界</label><textarea data-section="world"></textarea>
+      <label>人物</label><textarea data-section="characters"></textarea>
+      <label>地点</label><textarea data-section="places"></textarea>
+      <label>文风</label><textarea data-section="style"></textarea>
+      <label>大纲</label><textarea data-section="outline"></textarea>
+      <h2>文风档案</h2>
+      <div class="row"><span><label>类型</label><input data-style="genre" placeholder="悬疑言情"></span>
+      <span><label>视角</label><input data-style="pov" placeholder="第三人称限知"></span></div>
+      <div class="row"><span><label>时态</label><input data-style="tense" placeholder="过去时"></span>
+      <span><label>基调</label><input data-style="tone" placeholder="克制潮湿"></span></div>
+      <div class="row"><span><label>节奏</label><input data-style="pace" placeholder="中速"></span>
+      <span><label>对白</label><input data-style="dialogue" placeholder="适中"></span></div>
+      <label>单节长度</label><input data-style="chapterLength" placeholder="1200-2000字">
+      <h2>规则</h2>
+      <label>必须（每行一条）</label><textarea id="rulesMust"></textarea>
+      <label>禁止（每行一条）</label><textarea id="rulesNever"></textarea>
+      <button class="primary" id="saveSettings">保存设定</button>
+      <div class="small">分节改动会提升设定版本，并作废按旧设定预生成的排队任务。</div>
     </div>
-    <input id="planIntent" placeholder="方向指令（可选）">
-    <div class="small" id="planEstimate"></div>
-    <button class="primary" id="planGo" style="margin-top:8px">拉起生成任务</button>
-    <div id="plans"></div>
-    <h2>当前状态快照</h2>
-    <pre id="stateBox">—</pre>
-    <h2>设定包</h2>
-    <textarea id="settingBox"></textarea>
-    <button id="saveSetting">保存设定（旧预生成将作废）</button>
-    <h2>导出</h2>
-    <button id="exportBtn">导出当前路径为 Markdown</button>
-    <button id="canonBtn">标为正史主线</button>
+
+    <div class="tabpage hidden" id="tab-lore">
+      <h2>词条库（关键词触发）</h2>
+      <div class="small">正文/走向里出现触发词时，词条内容自动进入写作上下文。内容要自包含（把名字写进去）。</div>
+      <div id="loreList" style="margin-top:10px"></div>
+      <h2>新增 / 编辑词条</h2>
+      <input id="loreId" type="hidden">
+      <input id="loreTitle" placeholder="标题，如：林晚">
+      <div class="row">
+        <input id="loreCategory" placeholder="分类：人物/地点/势力/物品/规则">
+        <label style="flex:0 0 auto"><input type="checkbox" id="loreAlways" style="width:auto"> 常开</label>
+      </div>
+      <input id="loreKeys" placeholder="触发词，逗号分隔，如：林晚, 档案管理员">
+      <textarea id="loreContent" placeholder="词条内容（自包含）"></textarea>
+      <div class="row"><button class="primary" id="loreSave">保存词条</button><button id="loreClear">清空表单</button></div>
+    </div>
+
+    <div class="tabpage hidden" id="tab-queue">
+      <h2>生成队列</h2>
+      <div id="jobList"></div>
+    </div>
+
+    <div class="tabpage hidden" id="tab-context">
+      <h2>上下文包预览</h2>
+      <div class="small">harness 写下一节时实际拿到的全部数据，包括哪些词条被触发。</div>
+      <button id="ctxRefresh" style="margin:8px 0">刷新预览</button>
+      <pre id="ctxBox">—</pre>
+    </div>
   </aside>
 </main>
 <script>
@@ -108,6 +187,8 @@ const $ = (id) => document.getElementById(id);
 let bookId = localStorage.getItem("tb-book") || null;
 let nodeId = localStorage.getItem("tb-node") || null;
 let tree = null;
+let modifier = localStorage.getItem("tb-modifier") || "";
+const MODIFIERS = ["", "细写", "快进", "换视角", "更悬疑", "更甜", "加长", "缩短"];
 
 async function api(path, body) {
   const res = await fetch(path, body ? { method:"POST", headers:{"content-type":"application/json"}, body: JSON.stringify(body) } : undefined);
@@ -117,6 +198,25 @@ async function api(path, body) {
 }
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const statusText = { queued:"排队中", claimed:"生成中…", done:"已生成", failed:"失败", cancelled:"已取消", stale:"已作废" };
+const triggerText = { click:"点击", prefetch:"预生成", bulk:"批量", manual:"手动" };
+function persist() { localStorage.setItem("tb-book", bookId || ""); localStorage.setItem("tb-node", nodeId || ""); }
+
+// reading prefs
+document.body.dataset.theme = localStorage.getItem("tb-theme") || "dark";
+$("themeSel").value = document.body.dataset.theme;
+$("themeSel").onchange = () => { document.body.dataset.theme = $("themeSel").value; localStorage.setItem("tb-theme", $("themeSel").value); };
+let readSize = Number(localStorage.getItem("tb-read-size") || 18);
+const applySize = () => document.documentElement.style.setProperty("--read-size", readSize + "px");
+applySize();
+$("fontPlus").onclick = () => { readSize = Math.min(24, readSize + 1); localStorage.setItem("tb-read-size", readSize); applySize(); };
+$("fontMinus").onclick = () => { readSize = Math.max(14, readSize - 1); localStorage.setItem("tb-read-size", readSize); applySize(); };
+
+// tabs
+document.querySelectorAll("#tabs button").forEach(btn => btn.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("on", b === btn));
+  document.querySelectorAll(".tabpage").forEach(p => p.classList.toggle("hidden", p.id !== "tab-" + btn.dataset.tab));
+  if (btn.dataset.tab === "context") refreshContext();
+});
 
 async function refreshStatus() {
   try {
@@ -124,7 +224,7 @@ async function refreshStatus() {
     const online = s.workers.filter(w => w.online);
     $("workerStatus").innerHTML = online.length
       ? `worker: <span class="on">● ${online.map(w=>esc(w.id)).join(", ")}</span>`
-      : `worker: <span class="off">● 离线（请启动你的 harness 并让它调用 task_next）</span>`;
+      : `worker: <span class="off">● 离线（启动 harness 并让它调用 task_next）</span>`;
     $("queueStatus").textContent = `队列 ${s.queued} · 生成中 ${s.claimed}`;
   } catch {}
 }
@@ -138,23 +238,221 @@ async function refreshBooks() {
   if (!bookId && books.length) bookId = books[0].id;
 }
 
-function persist() { localStorage.setItem("tb-book", bookId || ""); localStorage.setItem("tb-node", nodeId || ""); }
-
 async function refreshTree() {
   if (!bookId) { tree = null; $("tree").innerHTML = ""; return; }
   tree = await api(`/api/books/${bookId}/tree`);
-  if (!nodeId) nodeId = tree.book.currentNodeId || tree.nodes.find(n => n.status === "done")?.id || tree.nodes[0]?.id || null;
-  $("settingBox").value = tree.book.setting;
+  if (!nodeId || !tree.nodes.some(n => n.id === nodeId))
+    nodeId = tree.book.currentNodeId || tree.nodes.find(n => n.status === "done")?.id || tree.nodes[0]?.id || null;
+  const st = tree.stats;
+  $("statsLine").textContent = st ? `· ${st.doneNodes} 节 · ${(st.totalWords/10000).toFixed(1)}万字 · 深度 ${st.maxDepth}` : "";
+  renderTreeList(); renderReader(); renderSettings(); renderLore(); renderJobs(); renderPlans();
+}
+
+function renderTreeList() {
+  if (!tree) return;
+  const q = $("treeSearch").value.trim().toLowerCase();
+  const favOnly = $("favOnly").checked;
   const byParent = new Map();
   for (const n of tree.nodes) { const a = byParent.get(n.parentId) || []; a.push(n); byParent.set(n.parentId, a); }
-  const render = (parentId, depth) => (byParent.get(parentId) || []).map(n =>
-    `<div class="tnode ${n.status} ${n.id===nodeId?"active":""}" data-id="${n.id}" style="margin-left:${depth*16}px">
-       <span class="lbl">${esc(n.label)}</span>${esc(n.title || n.intent)}
+  const match = (n) => (!favOnly || n.favorite) && (!q || (n.title + n.intent + n.label).toLowerCase().includes(q));
+  const hasMatchDesc = (n) => match(n) || (byParent.get(n.id) || []).some(hasMatchDesc);
+  const render = (parentId, depth) => (byParent.get(parentId) || []).filter(hasMatchDesc).map(n =>
+    `${match(n) ? `<div class="tnode ${n.status} ${n.id===nodeId?"active":""}" data-id="${n.id}" style="margin-left:${depth*16}px">
+       <span class="lbl">${esc(n.label)}</span>${n.favorite ? '<span class="fav">★</span> ' : ""}${esc(n.title || n.intent)}
        <span class="st">${statusText[n.status] || n.status}</span>
        ${n.canon==="mainline" ? '<span class="canon">正史</span>' : ""}${n.type!=="main" ? `<span class="st">${n.type}</span>` : ""}
-     </div>` + render(n.id, depth+1)).join("");
-  $("tree").innerHTML = render(null, 0) || '<div class="small">树是空的，从开篇走向开始</div>';
+     </div>` : ""}` + render(n.id, depth+1)).join("");
+  $("tree").innerHTML = render(null, 0) || '<div class="small">没有匹配的节点</div>';
   document.querySelectorAll(".tnode").forEach(el => el.onclick = () => openNode(el.dataset.id));
+}
+$("treeSearch").oninput = renderTreeList;
+$("favOnly").onchange = renderTreeList;
+
+function currentNode() { return tree?.nodes.find(n => n.id === nodeId) || null; }
+function pathOf(n) {
+  const path = []; let cur = n;
+  while (cur) { path.unshift(cur); cur = tree.nodes.find(x => x.id === cur.parentId); }
+  return path;
+}
+
+function modifierChips() {
+  return `<div class="small">生成修饰（作用于下一次点击/自定义）：</div><div class="chips">` +
+    MODIFIERS.map(m => `<span class="chip ${m===modifier?"on":""}" data-mod="${m}">${m || "无"}</span>`).join("") + `</div>`;
+}
+function bindChips() {
+  document.querySelectorAll(".chip").forEach(el => el.onclick = () => {
+    modifier = el.dataset.mod; localStorage.setItem("tb-modifier", modifier); renderReader();
+  });
+}
+
+function renderReader() {
+  const n = currentNode();
+  if (!n) { $("reader").innerHTML = '<p class="small">还没有节点。新建书时填开篇走向，或在右侧用自定义走向生成第一节。</p>'; $("stateBox").textContent = "—"; return; }
+  $("stateBox").textContent = JSON.stringify(n.stateAfter, null, 2);
+  const crumbs = pathOf(n).map(x => `<a data-crumb="${x.id}">${esc(x.label)} ${esc(x.title || x.intent)}</a>`).join(" › ");
+  if (n.status !== "done") {
+    const job = tree.jobs.find(j => j.nodeId === n.id);
+    $("reader").innerHTML = `<div class="crumbs">${crumbs}</div><article><h1>${esc(n.label)} · ${esc(n.intent)}</h1>
+      <div class="meta">${statusText[n.status]}${job?.modifier ? " · 修饰：" + esc(job.modifier) : ""}${job?.error ? "：" + esc(job.error) : ""}</div>
+      <p class="body">${["failed","cancelled","stale"].includes(n.status)
+        ? `<button class="primary" id="retryBtn">重新生成</button>`
+        : "你的 harness 正在写这一节（或正在排队等它上线）。写完会自动出现在这里。"}</p></article>`;
+    bindCrumbs();
+    const rb = $("retryBtn");
+    if (rb && job) rb.onclick = async () => { await api(`/api/jobs/${job.id}/retry`, {}); refreshAll(); };
+    return;
+  }
+  const childFor = (hook) => tree.nodes.find(c => c.parentId === n.id && c.intent === hook &&
+    (!modifier || (tree.jobs.find(j => j.nodeId === c.id)?.modifier || "") === modifier));
+  const cards = n.hooks.map((hook, i) => {
+    const c = childFor(hook);
+    const cls = !c ? "" : c.status === "done" ? "done" : ["failed","stale","cancelled"].includes(c.status) ? "failed" : "busy";
+    const tag = !c ? "点击生成 →" : c.status === "done" ? `${c.label} 已生成，点击阅读 →` : statusText[c.status];
+    return `<div class="card ${cls}" data-hook="${esc(hook)}"><span class="key">${i+1}</span><div>${esc(hook)}</div><div class="tag">${tag}</div></div>`;
+  }).join("");
+  $("reader").innerHTML = `<div class="crumbs">${crumbs}</div><article>
+    <h1>${n.favorite ? '<span class="fav">★</span> ' : ""}${esc(n.label)} · ${esc(n.title)}</h1>
+    <div class="meta">走向：${esc(n.intent)} · ${n.body.length} 字${n.edited ? " · 已手改" : ""}${n.summary ? " · " + esc(n.summary) : ""}</div>
+    <div class="actions">
+      <button id="actFav">${n.favorite ? "取消收藏" : "★ 收藏"}</button>
+      <button id="actEdit">编辑</button>
+      <button id="actRegen">重写一版</button>
+      <button id="actCanon">${n.canon === "mainline" ? "取消正史" : "标为正史"}</button>
+      <button id="actDelete" class="danger">删除此分支</button>
+    </div>
+    <div id="editBox" class="hidden">
+      <input id="editTitle" value="${esc(n.title)}">
+      <textarea id="editBody" style="min-height:260px">${esc(n.body)}</textarea>
+      <input id="editSummary" value="${esc(n.summary)}" placeholder="梗概">
+      <div class="row"><button class="primary" id="editSave">保存修改</button><button id="editCancel">取消</button></div>
+    </div>
+    <div class="body" id="bodyBox">${esc(n.body)}</div>
+    <h2>接下来去哪？</h2>
+    ${modifierChips()}
+    <div class="cards">${cards || '<span class="small">没有走向卡（结局？）</span>'}</div>
+  </article>`;
+  bindCrumbs(); bindChips();
+  $("actFav").onclick = async () => { await api(`/api/nodes/${n.id}/favorite`, {}); refreshAll(); };
+  $("actCanon").onclick = async () => { await api(`/api/nodes/${n.id}/canon`, { canon: n.canon === "mainline" ? "if" : "mainline" }); refreshAll(); };
+  $("actRegen").onclick = async () => {
+    const { node } = await api(`/api/nodes/${n.id}/regenerate`, { modifier });
+    openNode(node.id);
+  };
+  $("actDelete").onclick = async () => {
+    if (!confirm(`删除 ${n.label} 及其全部子分支？此操作不可恢复。`)) return;
+    const parentId = n.parentId;
+    await api(`/api/nodes/${n.id}/delete`, {});
+    nodeId = parentId; persist(); refreshAll();
+  };
+  $("actEdit").onclick = () => { $("editBox").classList.remove("hidden"); $("bodyBox").classList.add("hidden"); };
+  $("editCancel").onclick = () => renderReader();
+  $("editSave").onclick = async () => {
+    await api(`/api/nodes/${n.id}/edit`, { title: $("editTitle").value, body: $("editBody").value, summary: $("editSummary").value });
+    refreshAll();
+  };
+  document.querySelectorAll(".card").forEach(el => el.onclick = () => chooseHook(el.dataset.hook));
+}
+function bindCrumbs() {
+  document.querySelectorAll("[data-crumb]").forEach(el => el.onclick = () => openNode(el.dataset.crumb));
+}
+
+async function chooseHook(hook) {
+  const n = currentNode(); if (!n) return;
+  const c = tree.nodes.find(x => x.parentId === n.id && x.intent === hook &&
+    ((tree.jobs.find(j => j.nodeId === x.id)?.modifier || "") === modifier));
+  if (c && c.status === "done") return openNode(c.id);
+  if (c && ["failed","stale","cancelled"].includes(c.status)) {
+    const job = tree.jobs.find(j => j.nodeId === c.id);
+    if (job) await api(`/api/jobs/${job.id}/retry`, {});
+    return openNode(c.id);
+  }
+  const { node } = await api(`/api/books/${bookId}/jobs`, { parentNodeId: n.id, intent: hook, trigger: "click", modifier });
+  openNode(node.id);
+}
+
+async function openNode(id) {
+  nodeId = id; persist();
+  try {
+    await api(`/api/nodes/${id}/view`, { prefetch: $("prefetchToggle").checked, prefetchDepth: Number($("prefetchDepth").value) });
+  } catch {}
+  refreshAll();
+}
+
+function renderSettings() {
+  if (!tree || document.activeElement?.closest?.("#tab-setting")) return;
+  const b = tree.book;
+  $("authorNote").value = b.authorNote || "";
+  document.querySelectorAll("[data-section]").forEach(el => el.value = b.settingSections?.[el.dataset.section] || "");
+  document.querySelectorAll("[data-style]").forEach(el => el.value = b.styleProfile?.[el.dataset.style] || "");
+  $("rulesMust").value = (b.rules?.must || []).join("\n");
+  $("rulesNever").value = (b.rules?.never || []).join("\n");
+}
+$("saveSettings").onclick = async () => {
+  if (!bookId) return;
+  const sections = {}, style = {};
+  document.querySelectorAll("[data-section]").forEach(el => sections[el.dataset.section] = el.value);
+  document.querySelectorAll("[data-style]").forEach(el => style[el.dataset.style] = el.value);
+  await api(`/api/books/${bookId}/settings`, {
+    settingSections: sections, styleProfile: style, authorNote: $("authorNote").value,
+    rules: {
+      must: $("rulesMust").value.split("\n").map(s => s.trim()).filter(Boolean),
+      never: $("rulesNever").value.split("\n").map(s => s.trim()).filter(Boolean),
+    },
+  });
+  refreshAll();
+};
+
+function renderLore() {
+  if (!tree) return;
+  const entries = tree.book.loreEntries || [];
+  $("loreList").innerHTML = entries.map(e =>
+    `<div class="lore-item"><b>${esc(e.title)}</b> <span class="small">${esc(e.category)}${e.always ? " · 常开" : ""}${e.enabled ? "" : " · 已停用"}</span>
+     <div class="keys">触发：${esc(e.keys.join(", ") || "—")}</div>
+     <div class="small">${esc(e.content)}</div>
+     <div class="row" style="margin-top:6px"><button data-lore-edit="${e.id}">编辑</button><button data-lore-del="${e.id}" class="danger">删除</button></div></div>`
+  ).join("") || '<div class="small">还没有词条。人物、地点、势力都值得建一条。</div>';
+  document.querySelectorAll("[data-lore-edit]").forEach(el => el.onclick = () => {
+    const e = entries.find(x => x.id === el.dataset.loreEdit); if (!e) return;
+    $("loreId").value = e.id; $("loreTitle").value = e.title; $("loreCategory").value = e.category;
+    $("loreKeys").value = e.keys.join(", "); $("loreContent").value = e.content; $("loreAlways").checked = e.always;
+  });
+  document.querySelectorAll("[data-lore-del]").forEach(el => el.onclick = async () => {
+    await api(`/api/books/${bookId}/lore/${el.dataset.loreDel}/delete`, {}); refreshAll();
+  });
+}
+$("loreSave").onclick = async () => {
+  if (!bookId) return;
+  try {
+    await api(`/api/books/${bookId}/lore`, {
+      id: $("loreId").value || undefined,
+      title: $("loreTitle").value, category: $("loreCategory").value || "其他",
+      keys: $("loreKeys").value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+      content: $("loreContent").value, always: $("loreAlways").checked, enabled: true,
+    });
+    $("loreClear").click(); refreshAll();
+  } catch (e) { alert(e.message); }
+};
+$("loreClear").onclick = () => { ["loreId","loreTitle","loreCategory","loreKeys","loreContent"].forEach(id => $(id).value = ""); $("loreAlways").checked = false; };
+
+function renderJobs() {
+  if (!tree) return;
+  const jobs = tree.jobs.slice(0, 30);
+  $("jobList").innerHTML = jobs.map(j =>
+    `<div class="job-item"><b>${esc(j.intent)}</b>
+     <div class="small">${triggerText[j.trigger] || j.trigger}${j.modifier ? " · " + esc(j.modifier) : ""} · ${statusText[j.status] || j.status} · 优先级 ${j.priority}${j.error ? " · " + esc(j.error) : ""}</div>
+     <div class="row" style="margin-top:6px">
+       ${["failed","cancelled","stale"].includes(j.status) ? `<button data-job-retry="${j.id}">重试</button>` : ""}
+       ${["queued","claimed"].includes(j.status) ? `<button data-job-cancel="${j.id}" class="danger">取消</button>` : ""}
+       <button data-job-node="${j.nodeId}">查看节点</button>
+     </div></div>`
+  ).join("") || '<div class="small">队列是空的</div>';
+  document.querySelectorAll("[data-job-retry]").forEach(el => el.onclick = async () => { await api(`/api/jobs/${el.dataset.jobRetry}/retry`, {}); refreshAll(); });
+  document.querySelectorAll("[data-job-cancel]").forEach(el => el.onclick = async () => { await api(`/api/jobs/${el.dataset.jobCancel}/cancel`, {}); refreshAll(); });
+  document.querySelectorAll("[data-job-node]").forEach(el => el.onclick = () => openNode(el.dataset.jobNode));
+}
+
+function renderPlans() {
+  if (!tree) return;
   $("plans").innerHTML = tree.plans.map(p =>
     `<div class="small" style="margin-top:8px">${p.mode} · ${p.status} · 用量 ${p.used}/${p.budget}
      ${p.status==="active" ? `<button data-plan="${p.id}" data-act="paused">暂停</button> <button data-plan="${p.id}" data-act="cancelled">取消</button>` : ""}
@@ -162,64 +460,16 @@ async function refreshTree() {
   document.querySelectorAll("[data-plan]").forEach(el => el.onclick = async () => {
     await api(`/api/plans/${el.dataset.plan}/status`, { status: el.dataset.act }); refreshAll();
   });
-  renderReader();
 }
 
-function currentNode() { return tree?.nodes.find(n => n.id === nodeId) || null; }
-
-function renderReader() {
-  const n = currentNode();
-  if (!n) { $("reader").innerHTML = '<p class="small">还没有节点。新建书时填开篇走向，或在右侧用自定义走向生成第一节。</p>'; $("stateBox").textContent = "—"; return; }
-  $("stateBox").textContent = JSON.stringify(n.stateAfter, null, 2);
-  if (n.status !== "done") {
-    const job = tree.jobs.find(j => j.nodeId === n.id);
-    $("reader").innerHTML = `<article><h1>${esc(n.label)} · ${esc(n.intent)}</h1>
-      <div class="meta">${statusText[n.status]}${job?.error ? "：" + esc(job.error) : ""}</div>
-      <p class="body">${n.status==="failed"||n.status==="cancelled"||n.status==="stale"
-        ? `<button class="primary" id="retryBtn">重新生成</button>`
-        : "你的 harness 正在写这一节（或正在排队等它上线）。写完会自动出现在这里。"}</p></article>`;
-    const rb = $("retryBtn");
-    if (rb && job) rb.onclick = async () => { await api(`/api/jobs/${job.id}/retry`, {}); refreshAll(); };
-    return;
-  }
-  const childFor = (hook) => tree.nodes.find(c => c.parentId === n.id && c.intent === hook);
-  const cards = n.hooks.map(hook => {
-    const c = childFor(hook);
-    const cls = !c ? "" : c.status === "done" ? "done" : (c.status === "failed" || c.status === "stale" || c.status === "cancelled") ? "failed" : "busy";
-    const tag = !c ? "点击生成 →" : c.status === "done" ? `${c.label} 已生成，点击阅读 →` : statusText[c.status];
-    return `<div class="card ${cls}" data-hook="${esc(hook)}"><div>${esc(hook)}</div><div class="tag">${tag}</div></div>`;
-  }).join("");
-  $("reader").innerHTML = `<article>
-    <h1>${esc(n.label)} · ${esc(n.title)}</h1>
-    <div class="meta">走向：${esc(n.intent)}${n.summary ? " · " + esc(n.summary) : ""}</div>
-    <div class="body">${esc(n.body)}</div>
-    <h2>接下来去哪？</h2><div class="cards">${cards || '<span class="small">没有走向卡（结局？）</span>'}</div>
-  </article>`;
-  document.querySelectorAll(".card").forEach(el => el.onclick = async () => {
-    const hook = el.dataset.hook;
-    const c = childFor(hook);
-    if (c && c.status === "done") return openNode(c.id);
-    if (c && (c.status === "failed" || c.status === "stale" || c.status === "cancelled")) {
-      const job = tree.jobs.find(j => j.nodeId === c.id);
-      if (job) await api(`/api/jobs/${job.id}/retry`, {});
-      return openNode(c.id);
-    }
-    const { node } = await api(`/api/books/${bookId}/jobs`, { parentNodeId: n.id, intent: hook, trigger: "click" });
-    openNode(node.id);
-  });
-}
-
-async function openNode(id) {
-  nodeId = id; persist();
-  // Reading a node is the intent signal: speculatively generate its reachable hooks.
+async function refreshContext() {
+  if (!nodeId) { $("ctxBox").textContent = "先选一个节点"; return; }
   try {
-    await api(`/api/nodes/${id}/view`, {
-      prefetch: $("prefetchToggle").checked,
-      prefetchDepth: Number($("prefetchDepth").value),
-    });
-  } catch {}
-  refreshAll();
+    const ctx = await api(`/api/nodes/${nodeId}/context`);
+    $("ctxBox").textContent = JSON.stringify(ctx, null, 2);
+  } catch (e) { $("ctxBox").textContent = e.message; }
 }
+$("ctxRefresh").onclick = refreshContext;
 
 async function refreshAll() { await refreshStatus(); await refreshBooks(); await refreshTree(); }
 
@@ -235,7 +485,7 @@ $("customGo").onclick = async () => {
   if (!bookId) return alert("先选一本书");
   try {
     const { node } = await api(`/api/books/${bookId}/jobs`, {
-      parentNodeId: nodeId, intent: $("customIntent").value, type: $("customType").value, trigger: "click",
+      parentNodeId: nodeId, intent: $("customIntent").value, type: $("customType").value, trigger: "click", modifier,
     });
     openNode(node.id);
   } catch (e) { alert(e.message); }
@@ -259,9 +509,26 @@ $("planGo").onclick = async () => {
     refreshAll();
   } catch (e) { alert(e.message); }
 };
-$("saveSetting").onclick = async () => { await api(`/api/books/${bookId}/setting`, { setting: $("settingBox").value }); refreshAll(); };
 $("exportBtn").onclick = () => { if (nodeId) location.href = `/api/nodes/${nodeId}/export`; };
-$("canonBtn").onclick = async () => { if (nodeId) { await api(`/api/nodes/${nodeId}/canon`, { canon: "mainline" }); refreshAll(); } };
+
+document.addEventListener("keydown", (e) => {
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+  const n = currentNode(); if (!n || !tree) return;
+  if (/^[1-6]$/.test(e.key) && n.status === "done") {
+    const hook = n.hooks[Number(e.key) - 1];
+    if (hook) chooseHook(hook);
+  } else if (e.key === "ArrowLeft" && n.parentId) openNode(n.parentId);
+  else if (e.key === "ArrowRight") {
+    const child = tree.nodes.find(c => c.parentId === n.id && c.status === "done") || tree.nodes.find(c => c.parentId === n.id);
+    if (child) openNode(child.id);
+  } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    const sibs = tree.nodes.filter(c => c.parentId === n.parentId);
+    const idx = sibs.findIndex(c => c.id === n.id);
+    const next = sibs[idx + (e.key === "ArrowDown" ? 1 : -1)];
+    if (next) openNode(next.id);
+    e.preventDefault();
+  }
+});
 
 refreshAll();
 const es = new EventSource("/api/events");

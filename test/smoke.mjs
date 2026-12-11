@@ -112,6 +112,46 @@ try {
   assert.ok(md.includes("# 冒烟测试之书"));
   assert.ok((md.match(/^## /gm) || []).length >= 4);
 
+  // 8. v0.2: structured settings + lorebook activation + modifier branches
+  await api(`/api/books/${book.id}/settings`, {
+    settingSections: { characters: "主角：测试者，怕门。", style: "冷峻短句。" },
+    styleProfile: { genre: "测试悬疑", pov: "第三人称" },
+    rules: { must: ["每节留钩子"], never: ["不要剧透结局"] },
+    authorNote: "这一段压抑一点。",
+  });
+  await api(`/api/books/${book.id}/lore`, {
+    title: "那扇门", category: "物品", keys: ["门"], content: "那扇门通向地下档案室，门后有钟声。", always: false, enabled: true,
+  });
+  await api(`/api/books/${book.id}/lore`, {
+    title: "核心规则", category: "规则", keys: [], content: "真相只能通过物件拼出。", always: true, enabled: true,
+  });
+  const ctx = await api(`/api/nodes/${root.id}/context?intent=${encodeURIComponent("推开那扇门")}`);
+  assert.equal(ctx.styleProfile.genre, "测试悬疑");
+  assert.equal(ctx.authorNote, "这一段压抑一点。");
+  assert.ok(ctx.activatedLore.some((e) => e.title === "那扇门"), "keyword lore activated");
+  assert.ok(ctx.activatedLore.some((e) => e.title === "核心规则"), "always lore activated");
+  assert.ok(ctx.setting.includes("## 人物"), "composed setting has sections");
+
+  // same hook + different modifier = a different branch, not a dedupe
+  const modJob = await api(`/api/books/${book.id}/jobs`, {
+    parentNodeId: root.id, intent: root.hooks[0], trigger: "click", modifier: "细写",
+  });
+  assert.equal(modJob.deduped, false);
+  assert.equal(modJob.job.modifier, "细写");
+  console.log(await runMock(1));
+
+  // node ops: edit, favorite, search, regenerate, prune
+  const edited = await api(`/api/nodes/${root.id}/edit`, { title: "开篇（手改）" });
+  assert.equal(edited.edited, true);
+  const fav = await api(`/api/nodes/${root.id}/favorite`, {});
+  assert.equal(fav.favorite, true);
+  const hits = await api(`/api/books/${book.id}/search?q=${encodeURIComponent("mock")}`);
+  assert.ok(hits.length >= 1, "search finds nodes");
+  const regen = await api(`/api/nodes/${b1.id}/regenerate`, {});
+  assert.ok(regen.node.id !== b1.id, "regenerate creates sibling");
+  const pruned = await api(`/api/nodes/${regen.node.id}/delete`, {});
+  assert.equal(pruned.deletedNodes, 1);
+
   console.log("SMOKE OK");
 } finally {
   server.kill();

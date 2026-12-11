@@ -20,7 +20,7 @@ function err(error: unknown) {
 }
 
 export function buildMcpServer(core: Treebook): McpServer {
-  const server = new McpServer({ name: "treebook", version: "0.1.0" });
+  const server = new McpServer({ name: "treebook", version: "0.2.0" });
 
   server.registerTool(
     "book_list",
@@ -43,7 +43,20 @@ export function buildMcpServer(core: Treebook): McpServer {
         "Optionally enqueue the opening chapter job.",
       inputSchema: {
         title: z.string(),
-        setting: z.string(),
+        setting: z.string().optional(),
+        settingSections: z
+          .object({
+            synopsis: z.string().optional(),
+            world: z.string().optional(),
+            characters: z.string().optional(),
+            places: z.string().optional(),
+            style: z.string().optional(),
+            outline: z.string().optional(),
+          })
+          .optional(),
+        styleProfile: z.record(z.string(), z.string()).optional(),
+        rules: z.object({ must: z.array(z.string()).optional(), never: z.array(z.string()).optional() }).optional(),
+        authorNote: z.string().optional(),
         openingIntent: z.string().optional(),
       },
     },
@@ -92,12 +105,14 @@ export function buildMcpServer(core: Treebook): McpServer {
         "Assemble everything needed to write the node after nodeId: setting pack, branch-local lore, " +
         "path recap and summaries, recent full nodes, current world state and hook candidates. " +
         "Only the ancestor chain is included; sibling branches never leak. " +
-        "Pass nodeId=null plus bookId for an opening chapter.",
-      inputSchema: { nodeId: z.string().nullable(), bookId: z.string().optional() },
+        "Includes structured setting sections, style profile, rules, author note and " +
+        "keyword-activated lore entries. Pass nodeId=null plus bookId for an opening chapter; " +
+        "pass intent to activate lore for a planned direction.",
+      inputSchema: { nodeId: z.string().nullable(), bookId: z.string().optional(), intent: z.string().optional() },
     },
-    async ({ nodeId, bookId }) => {
+    async ({ nodeId, bookId, intent }) => {
       try {
-        return ok(core.contextPack(nodeId, bookId));
+        return ok(core.contextPack(nodeId, bookId, intent ?? ""));
       } catch (e) {
         return err(e);
       }
@@ -218,6 +233,59 @@ export function buildMcpServer(core: Treebook): McpServer {
     async ({ nodeId }) => {
       try {
         return { content: [{ type: "text" as const, text: core.exportPath(nodeId) }] };
+      } catch (e) {
+        return err(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "lore_upsert",
+    {
+      title: "Add or update a lore entry",
+      description:
+        "Add/update a keyword-activated lore entry (character, place, faction, item, rule). " +
+        "Entries fire into the context pack when a key appears in the intent or recent nodes, " +
+        "or always when always=true. Content must be self-contained: include the name inside it.",
+      inputSchema: {
+        bookId: z.string(),
+        id: z.string().optional(),
+        title: z.string(),
+        category: z.string().optional(),
+        keys: z.array(z.string()),
+        content: z.string(),
+        always: z.boolean().optional(),
+        enabled: z.boolean().optional(),
+      },
+    },
+    async ({ bookId, ...entry }) => {
+      try {
+        return ok(core.upsertLore(bookId, { ...entry, category: entry.category ?? "其他", always: entry.always ?? false, enabled: entry.enabled ?? true }));
+      } catch (e) {
+        return err(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "book_settings_update",
+    {
+      title: "Update book settings",
+      description:
+        "Update structured setting sections, style profile, must/never rules or the author note. " +
+        "Section changes bump the setting version and invalidate queued prefetch jobs.",
+      inputSchema: {
+        bookId: z.string(),
+        title: z.string().optional(),
+        settingSections: z.record(z.string(), z.string()).optional(),
+        styleProfile: z.record(z.string(), z.string()).optional(),
+        rules: z.object({ must: z.array(z.string()).optional(), never: z.array(z.string()).optional() }).optional(),
+        authorNote: z.string().optional(),
+      },
+    },
+    async ({ bookId, ...input }) => {
+      try {
+        return ok(core.updateBookSettings(bookId, input as never));
       } catch (e) {
         return err(e);
       }

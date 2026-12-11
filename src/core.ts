@@ -1,14 +1,18 @@
 import { Store, newId, now } from "./store.js";
 import type {
   Book,
+  BookRules,
   CanonStatus,
   Job,
+  LoreEntry,
   NodeType,
   Plan,
   PlanMode,
   Recap,
+  SettingSections,
   State,
   StoryNode,
+  StyleProfile,
   Trigger,
 } from "./types.js";
 
@@ -27,6 +31,42 @@ export const PRIORITY: Record<Trigger, number> = {
 
 function fail(message: string): never {
   throw new Error(message);
+}
+
+export function emptySections(): SettingSections {
+  return { synopsis: "", world: "", characters: "", places: "", style: "", outline: "" };
+}
+
+export function emptyStyle(): StyleProfile {
+  return { genre: "", pov: "", tense: "", tone: "", pace: "", dialogue: "", chapterLength: "" };
+}
+
+const SECTION_HEADINGS: Array<[keyof SettingSections, string]> = [
+  ["synopsis", "梗概"],
+  ["world", "世界"],
+  ["characters", "人物"],
+  ["places", "地点"],
+  ["style", "文风"],
+  ["outline", "大纲"],
+];
+
+export function composeSetting(sections: SettingSections): string {
+  return SECTION_HEADINGS.filter(([key]) => sections[key]?.trim())
+    .map(([key, heading]) => `## ${heading}\n${sections[key].trim()}`)
+    .join("\n\n");
+}
+
+/** Fill defaults for books created before structured settings existed. */
+export function normalizeBook(book: Book): Book {
+  book.settingSections = { ...emptySections(), ...(book.settingSections ?? {}) };
+  const hasSections = Object.values(book.settingSections).some((v) => v?.trim());
+  if (!hasSections && book.setting?.trim()) book.settingSections.world = book.setting;
+  if (hasSections) book.setting = composeSetting(book.settingSections) || book.setting;
+  book.styleProfile = { ...emptyStyle(), ...(book.styleProfile ?? {}) };
+  book.rules = { must: book.rules?.must ?? [], never: book.rules?.never ?? [] };
+  book.authorNote = book.authorNote ?? "";
+  book.loreEntries = book.loreEntries ?? [];
+  return book;
 }
 
 /** Display label like A / B1 / C2, derived from depth + sibling order. IDs stay stable. */
@@ -75,13 +115,31 @@ export class Treebook {
 
   // ---------- books & setting ----------
 
-  createBook(input: { title: string; setting: string; openingIntent?: string }): { book: Book; openingJob: Job | null } {
+  createBook(input: {
+    title: string;
+    setting?: string;
+    settingSections?: Partial<SettingSections>;
+    styleProfile?: Partial<StyleProfile>;
+    rules?: Partial<BookRules>;
+    authorNote?: string;
+    loreEntries?: Array<Omit<LoreEntry, "id"> & { id?: string }>;
+    openingIntent?: string;
+  }): { book: Book; openingJob: Job | null } {
     if (!input.title?.trim()) fail("title is required");
-    if (!input.setting?.trim()) fail("setting is required");
+    const sections = { ...emptySections(), ...(input.settingSections ?? {}) };
+    if (!Object.values(sections).some((v) => v?.trim()) && input.setting?.trim()) {
+      sections.world = input.setting;
+    }
+    if (!Object.values(sections).some((v) => v?.trim())) fail("setting is required");
     const book: Book = {
       id: newId("book"),
       title: input.title.trim(),
-      setting: input.setting,
+      setting: composeSetting(sections),
+      settingSections: sections,
+      styleProfile: { ...emptyStyle(), ...(input.styleProfile ?? {}) },
+      rules: { must: [], never: [], ...(input.rules ?? {}) },
+      authorNote: input.authorNote ?? "",
+      loreEntries: (input.loreEntries ?? []).map((e) => ({ ...e, id: e.id ?? newId("lore") })),
       settingVersion: 1,
       currentNodeId: null,
       createdAt: now(),
@@ -105,6 +163,7 @@ export class Treebook {
   listBooks(): Array<Book & { nodeCount: number; doneCount: number; queuedJobs: number }> {
     const s = this.store.load();
     return s.books
+      .map(normalizeBook)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
       .map((book) => ({
         ...book,
@@ -117,17 +176,38 @@ export class Treebook {
   getBook(bookId: string): Book {
     const book = this.store.load().books.find((b) => b.id === bookId);
     if (!book) fail(`book not found: ${bookId}`);
+    return normalizeBook(book);
+  }
+
+  updateBookSettings(
+    bookId: string,
+    input: {
+      title?: string;
+      settingSections?: Partial<SettingSections>;
+      styleProfile?: Partial<StyleProfile>;
+      rules?: Partial<BookRules>;
+      authorNote?: string;
+    },
+  ): Book {
+    const s = this.store.load();
+    const book = normalizeBook(s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`));
+    if (input.title?.trim()) book.title = input.title.trim();
+    if (input.settingSections) {
+      book.settingSections = { ...book.settingSections, ...input.settingSections };
+      book.setting = composeSetting(book.settingSections);
+      book.settingVersion += 1;
+      this.invalidatePrefetch(s, bookId);
+    }
+    if (input.styleProfile) book.styleProfile = { ...book.styleProfile, ...input.styleProfile };
+    if (input.rules) book.rules = { ...book.rules, ...input.rules };
+    if (input.authorNote !== undefined) book.authorNote = input.authorNote;
+    book.updatedAt = now();
+    this.store.saveBook(book);
+    this.store.emitChange();
     return book;
   }
 
-  updateSetting(bookId: string, setting: string): Book {
-    const s = this.store.load();
-    const book = s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`);
-    book.setting = setting;
-    book.settingVersion += 1;
-    book.updatedAt = now();
-    this.store.saveBook(book);
-    // Speculative work written against the old setting is no longer trustworthy.
+  private invalidatePrefetch(s: State, bookId: string): void {
     for (const job of s.jobs) {
       if (job.bookId === bookId && job.trigger === "prefetch" && job.status === "queued") {
         job.status = "stale";
@@ -141,6 +221,50 @@ export class Treebook {
         }
       }
     }
+  }
+
+  upsertLore(bookId: string, entry: Omit<LoreEntry, "id"> & { id?: string }): LoreEntry {
+    if (!entry.title?.trim()) fail("lore title is required");
+    if (!entry.content?.trim()) fail("lore content is required");
+    const s = this.store.load();
+    const book = normalizeBook(s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`));
+    const clean: LoreEntry = {
+      id: entry.id ?? newId("lore"),
+      title: entry.title.trim(),
+      category: entry.category?.trim() || "其他",
+      keys: (entry.keys ?? []).map((k) => k.trim()).filter(Boolean),
+      content: entry.content.trim(),
+      always: Boolean(entry.always),
+      enabled: entry.enabled !== false,
+    };
+    const idx = book.loreEntries.findIndex((e) => e.id === clean.id);
+    if (idx >= 0) book.loreEntries[idx] = clean;
+    else book.loreEntries.push(clean);
+    book.updatedAt = now();
+    this.store.saveBook(book);
+    this.store.emitChange();
+    return clean;
+  }
+
+  deleteLore(bookId: string, loreId: string): void {
+    const s = this.store.load();
+    const book = normalizeBook(s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`));
+    book.loreEntries = book.loreEntries.filter((e) => e.id !== loreId);
+    book.updatedAt = now();
+    this.store.saveBook(book);
+    this.store.emitChange();
+  }
+
+  updateSetting(bookId: string, setting: string): Book {
+    const s = this.store.load();
+    const book = normalizeBook(s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`));
+    book.settingSections.world = setting;
+    book.setting = composeSetting(book.settingSections);
+    book.settingVersion += 1;
+    book.updatedAt = now();
+    this.store.saveBook(book);
+    // Speculative work written against the old setting is no longer trustworthy.
+    this.invalidatePrefetch(s, bookId);
     this.store.emitChange();
     return book;
   }
@@ -156,9 +280,15 @@ export class Treebook {
 
   // ---------- tree reads ----------
 
-  getTree(bookId: string): { book: Book; nodes: Array<StoryNode & { label: string }>; jobs: Job[]; plans: Plan[] } {
+  getTree(bookId: string): {
+    book: Book;
+    nodes: Array<StoryNode & { label: string }>;
+    jobs: Job[];
+    plans: Plan[];
+    stats: { totalWords: number; doneNodes: number; leaves: number; maxDepth: number; favorites: number };
+  } {
     const s = this.store.load();
-    const book = s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`);
+    const book = normalizeBook(s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`));
     const nodes = s.nodes.filter((n) => n.bookId === bookId);
     const labels = computeLabels(nodes);
     return {
@@ -168,6 +298,13 @@ export class Treebook {
         .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
       jobs: s.jobs.filter((j) => j.bookId === bookId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
       plans: s.plans.filter((p) => p.bookId === bookId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      stats: {
+        totalWords: nodes.filter((n) => n.status === "done").reduce((sum, n) => sum + n.body.length, 0),
+        doneNodes: nodes.filter((n) => n.status === "done").length,
+        leaves: nodes.filter((n) => !nodes.some((c) => c.parentId === n.id)).length,
+        maxDepth: nodes.reduce((max, n) => Math.max(max, n.depth), 0),
+        favorites: nodes.filter((n) => n.favorite).length,
+      },
     };
   }
 
@@ -195,15 +332,53 @@ export class Treebook {
    * The one context packet a harness needs before writing the next node.
    * Ancestor chain only: sibling branches never leak into each other.
    */
-  contextPack(nodeId: string | null, bookIdHint?: string): Record<string, unknown> {
+  private activateLore(
+    book: Book,
+    scanText: string,
+  ): Array<{ title: string; category: string; content: string; matchedKeys: string[]; always: boolean }> {
+    const hay = scanText.toLowerCase();
+    const activated = [];
+    let budget = 6000;
+    for (const entry of book.loreEntries) {
+      if (!entry.enabled) continue;
+      const matchedKeys = entry.keys.filter((k) => k && hay.includes(k.toLowerCase()));
+      if (!entry.always && matchedKeys.length === 0) continue;
+      if (entry.content.length > budget && activated.length > 0) continue;
+      budget -= entry.content.length;
+      activated.push({
+        title: entry.title,
+        category: entry.category,
+        content: entry.content,
+        matchedKeys,
+        always: entry.always,
+      });
+      if (activated.length >= 12) break;
+    }
+    return activated;
+  }
+
+  private bookContext(book: Book): Record<string, unknown> {
+    return {
+      bookId: book.id,
+      bookTitle: book.title,
+      setting: book.setting,
+      settingSections: book.settingSections,
+      styleProfile: book.styleProfile,
+      rules: book.rules,
+      authorNote: book.authorNote,
+      settingVersion: book.settingVersion,
+    };
+  }
+
+  contextPack(nodeId: string | null, bookIdHint?: string, intent = ""): Record<string, unknown> {
     const s = this.store.load();
     if (nodeId === null) {
-      const book = s.books.find((b) => b.id === bookIdHint) ?? fail("bookId is required when nodeId is null");
+      const book = normalizeBook(
+        s.books.find((b) => b.id === bookIdHint) ?? fail("bookId is required when nodeId is null"),
+      );
       return {
-        bookId: book.id,
-        bookTitle: book.title,
-        setting: book.setting,
-        settingVersion: book.settingVersion,
+        ...this.bookContext(book),
+        activatedLore: this.activateLore(book, intent),
         branchLore: [],
         recap: null,
         pathSummaries: [],
@@ -214,7 +389,7 @@ export class Treebook {
       };
     }
     const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
-    const book = s.books.find((b) => b.id === node.bookId) ?? fail(`book not found: ${node.bookId}`);
+    const book = normalizeBook(s.books.find((b) => b.id === node.bookId) ?? fail(`book not found: ${node.bookId}`));
     const path = this.pathTo(s, nodeId).filter((n) => n.status === "done");
     const pathIds = new Set(path.map((n) => n.id));
     const recaps = s.recaps
@@ -223,11 +398,15 @@ export class Treebook {
     const recap = recaps[0] ?? null;
     const recapIndex = recap ? path.findIndex((n) => n.id === recap.nodeId) : -1;
     const sinceRecap = path.slice(recapIndex + 1);
+    const scanText = [
+      intent,
+      ...path.slice(-3).map((n) => `${n.title} ${n.summary} ${n.body.slice(-1500)}`),
+      JSON.stringify(node.stateAfter),
+      node.hooks.join(" "),
+    ].join("\n");
     return {
-      bookId: book.id,
-      bookTitle: book.title,
-      setting: book.setting,
-      settingVersion: book.settingVersion,
+      ...this.bookContext(book),
+      activatedLore: this.activateLore(book, scanText),
       branchLore: path.flatMap((n) => n.loreUpdates),
       recap: recap ? { nodeId: recap.nodeId, text: recap.text } : null,
       pathSummaries: sinceRecap.map((n) => ({ nodeId: n.id, title: n.title, summary: n.summary })),
@@ -263,6 +442,8 @@ export class Treebook {
     priority?: number;
     planId?: string | null;
     depthRemaining?: number;
+    modifier?: string;
+    forceNew?: boolean;
   }): { job: Job; node: StoryNode; deduped: boolean } {
     if (!input.intent?.trim()) fail("intent is required");
     const s = this.store.load();
@@ -271,10 +452,13 @@ export class Treebook {
     if (input.parentNodeId && !parent) fail(`parent node not found: ${input.parentNodeId}`);
     if (parent && parent.bookId !== book.id) fail("parent node belongs to another book");
 
-    const dedupeKey = `${input.parentNodeId ?? "root"}::${input.intent.trim()}`;
-    const existing = s.jobs.find(
-      (j) => j.bookId === book.id && j.dedupeKey === dedupeKey && ["queued", "claimed", "done"].includes(j.status),
-    );
+    const modifier = input.modifier?.trim() ?? "";
+    const dedupeKey = `${input.parentNodeId ?? "root"}::${input.intent.trim()}::${modifier}`;
+    const existing = input.forceNew
+      ? undefined
+      : s.jobs.find(
+          (j) => j.bookId === book.id && j.dedupeKey === dedupeKey && ["queued", "claimed", "done"].includes(j.status),
+        );
     if (existing) {
       // A click on an already-prefetching card just boosts its priority.
       if (input.trigger === "click" && existing.status !== "done" && existing.priority < PRIORITY.click) {
@@ -307,6 +491,8 @@ export class Treebook {
       hooks: [],
       loreUpdates: [],
       canon: input.type === "side" ? "side" : "if",
+      favorite: false,
+      edited: false,
       jobId: null,
       depth: parent ? parent.depth + 1 : 0,
       createdAt: now(),
@@ -318,6 +504,7 @@ export class Treebook {
       nodeId: node.id,
       parentNodeId: input.parentNodeId,
       intent: input.intent.trim(),
+      modifier,
       type: input.type ?? "main",
       trigger: input.trigger,
       priority: input.priority ?? PRIORITY[input.trigger],
@@ -390,7 +577,10 @@ export class Treebook {
     }
     this.heartbeat(this.store.load(), workerId, job.id);
     this.store.emitChange();
-    return { job, context: this.contextPack(job.parentNodeId, job.bookId) };
+    return {
+      job,
+      context: this.contextPack(job.parentNodeId, job.bookId, `${job.intent} ${job.modifier ?? ""}`),
+    };
   }
 
   /** Long-poll claim: the pull channel a resident harness session loops on. */
@@ -712,6 +902,76 @@ export class Treebook {
     }
     this.store.emitChange();
     return plan;
+  }
+
+  // ---------- node operations ----------
+
+  editNode(nodeId: string, input: { title?: string; body?: string; summary?: string }): StoryNode {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    if (node.status !== "done") fail("only finished nodes can be edited");
+    if (input.title !== undefined) node.title = input.title.trim();
+    if (input.body !== undefined) node.body = input.body;
+    if (input.summary !== undefined) node.summary = input.summary.trim();
+    node.edited = true;
+    node.updatedAt = now();
+    this.store.saveNode(node);
+    this.store.emitChange();
+    return node;
+  }
+
+  toggleFavorite(nodeId: string): StoryNode {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    node.favorite = !node.favorite;
+    node.updatedAt = now();
+    this.store.saveNode(node);
+    this.store.emitChange();
+    return node;
+  }
+
+  /** Prune a node and its whole subtree, including their jobs. */
+  deleteSubtree(nodeId: string): { deletedNodes: number } {
+    const s = this.store.load();
+    const root = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    const doomed = new Set<string>([nodeId]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const n of s.nodes) {
+        if (n.parentId && doomed.has(n.parentId) && !doomed.has(n.id)) {
+          doomed.add(n.id);
+          grew = true;
+        }
+      }
+    }
+    for (const job of s.jobs) {
+      if (doomed.has(job.nodeId)) this.store.deleteJob(job.bookId, job.id);
+    }
+    for (const id of doomed) this.store.deleteNode(root.bookId, id);
+    const book = s.books.find((b) => b.id === root.bookId);
+    if (book && book.currentNodeId && doomed.has(book.currentNodeId)) {
+      book.currentNodeId = root.parentId;
+      book.updatedAt = now();
+      this.store.saveBook(normalizeBook(book));
+    }
+    this.store.emitChange();
+    return { deletedNodes: doomed.size };
+  }
+
+  /** Regenerate a node as a new sibling version with the same intent. */
+  regenerateNode(nodeId: string, modifier = ""): { job: Job; node: StoryNode; deduped: boolean } {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
+    return this.createJob({
+      bookId: node.bookId,
+      parentNodeId: node.parentId,
+      intent: node.intent,
+      type: node.type,
+      trigger: "click",
+      modifier: modifier || "重写一版",
+      forceNew: true,
+    });
   }
 
   // ---------- canon, recap, export ----------

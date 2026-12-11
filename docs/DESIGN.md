@@ -84,3 +84,16 @@ reclaimable.
 - EPUB export; side branches as appendix.
 - Markdown node files as an alternative to JSON entities.
 - Per-book prefetch/token budgets surfaced in the reader.
+
+## v0.2 additions (from docs/RESEARCH.md)
+
+- Structured setting pack: sections (synopsis/world/characters/places/style/
+  outline), style profile, must/never rules, author's note — all handed to
+  the harness as explicit context-pack fields.
+- Lorebook: keyword-activated entries (always-on supported), activation scans
+  intent + recent nodes + state, capped, matched keys reported.
+- Generation modifiers on jobs (part of the dedupe key).
+- Node operations: edit, favorite, regenerate-as-sibling, prune subtree.
+- Reader: setting/lore/queue/context tabs, context viewer, modifier chips,
+  breadcrumb, tree search + favorites, stats, reading font/theme, keyboard
+  navigation.

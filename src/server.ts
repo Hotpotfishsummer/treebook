@@ -105,10 +105,11 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
           res,
           201,
           core.createBook({
+            ...(body as Record<string, unknown>),
             title: str(body.title) ?? "",
-            setting: str(body.setting) ?? "",
+            setting: str(body.setting),
             openingIntent: str(body.openingIntent),
-          }),
+          } as never),
         );
       }
 
@@ -120,6 +121,20 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
         if (req.method === "POST" && rest === "/setting") {
           return sendJson(res, 200, core.updateSetting(bookId, str(body.setting) ?? ""));
         }
+        if (req.method === "POST" && rest === "/settings") {
+          return sendJson(res, 200, core.updateBookSettings(bookId, body as never));
+        }
+        if (req.method === "POST" && rest === "/lore") {
+          return sendJson(res, 201, core.upsertLore(bookId, body as never));
+        }
+        const loreDelete = rest.match(/^\/lore\/([^/]+)\/delete$/);
+        if (req.method === "POST" && loreDelete) {
+          core.deleteLore(bookId, decodeURIComponent(loreDelete[1]));
+          return sendJson(res, 200, { ok: true });
+        }
+        if (req.method === "GET" && rest === "/search") {
+          return sendJson(res, 200, core.search(bookId, url.searchParams.get("q") ?? ""));
+        }
         if (req.method === "POST" && rest === "/jobs") {
           return sendJson(
             res,
@@ -130,6 +145,7 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
               intent: str(body.intent) ?? "",
               type: (str(body.type) as never) ?? "main",
               trigger: (str(body.trigger) as never) ?? "click",
+              modifier: str(body.modifier),
             }),
           );
         }
@@ -164,6 +180,21 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
               prefetchDepth: num(body.prefetchDepth),
             }),
           );
+        }
+        if (req.method === "GET" && rest === "/context") {
+          return sendJson(res, 200, core.contextPack(nodeId, undefined, url.searchParams.get("intent") ?? ""));
+        }
+        if (req.method === "POST" && rest === "/edit") {
+          return sendJson(res, 200, core.editNode(nodeId, body as never));
+        }
+        if (req.method === "POST" && rest === "/favorite") {
+          return sendJson(res, 200, core.toggleFavorite(nodeId));
+        }
+        if (req.method === "POST" && rest === "/delete") {
+          return sendJson(res, 200, core.deleteSubtree(nodeId));
+        }
+        if (req.method === "POST" && rest === "/regenerate") {
+          return sendJson(res, 201, core.regenerateNode(nodeId, str(body.modifier) ?? ""));
         }
         if (req.method === "POST" && rest === "/canon") {
           return sendJson(res, 200, core.markCanon(nodeId, (str(body.canon) as never) ?? "if"));

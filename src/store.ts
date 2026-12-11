@@ -104,6 +104,14 @@ export class Store {
     this.writeJson(path.join(this.bookDir(recap.bookId), "recaps", `${recap.id}.json`), recap);
   }
 
+  deleteNode(bookId: string, nodeId: string): void {
+    fs.rmSync(path.join(this.bookDir(bookId), "nodes", `${nodeId}.json`), { force: true });
+  }
+
+  deleteJob(bookId: string, jobId: string): void {
+    fs.rmSync(path.join(this.bookDir(bookId), "jobs", `${jobId}.json`), { force: true });
+  }
+
   saveWorkers(bookId: string, workers: WorkerInfo[]): void {
     this.writeJson(path.join(this.bookDir(bookId), "workers.json"), workers);
   }

@@ -1,6 +1,6 @@
 {
   "name": "treebook",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tree-structured ebook scaffold with MCP tools for external agent harnesses",
   "main": "index.js",
   "scripts": {

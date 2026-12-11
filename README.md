@@ -87,9 +87,19 @@ Both transports can share one data directory. Set `TREEBOOK_TOKEN` and send
 
 ## Concepts
 
-- **Setting pack** — free-form markdown per book: world rules, characters,
-  places, style, preferences. Versioned; editing it invalidates queued
-  prefetch jobs written against the old setting.
+- **Setting pack** — structured per book: sections (synopsis, world,
+  characters, places, style, outline), a style profile (genre, POV, tense,
+  tone, pace, dialogue, chapter length), must/never rules, and a short
+  author's note for immediate steering. Versioned; editing sections
+  invalidates queued prefetch jobs written against the old setting.
+- **Lorebook** — keyword-activated entries (characters, places, factions,
+  items) in the NovelAI / SillyTavern style. Entries fire into the context
+  pack when a key appears in the intent or recent nodes; always-on entries
+  fire every time. The reader's context tab previews exactly what a harness
+  would receive, including which lore fired and why.
+- **Modifiers** — chips （细写 / 快进 / 换视角 / 更悬疑 / 更甜 / 加长 / 缩短）
+  attached to a generation job; the same hook with a different modifier is a
+  different branch.
 - **Node** — one generated section with title, body, one-paragraph summary,
   `stateAfter` world-state snapshot, hook cards for the next step, optional
   branch-local `loreUpdates`, type (`main`/`side`/`jump`/`merge`/`ending`)
@@ -120,7 +130,8 @@ Git-friendly and inspectable; delete `data/` to start over.
 npm test    # build + end-to-end smoke test with the mock harness over MCP
 ```
 
-See [docs/DESIGN.md](docs/DESIGN.md) for the architecture and roadmap.
+See [docs/DESIGN.md](docs/DESIGN.md) for the architecture and roadmap, and
+[docs/RESEARCH.md](docs/RESEARCH.md) for the comparable-tools survey behind v0.2.
 
 ## License
 
