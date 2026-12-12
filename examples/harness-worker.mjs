@@ -208,6 +208,7 @@ console.log(
 (dir? ` cwd=${dir}`: ""),
 );
 console.log(`[worker] $ ${cmd}`);
+const beat = setInterval(heartbeat, 30000);
 const child = spawn("sh", ["-c", cmd], {
 cwd: dir,
 env: {...process.env, TREEBOOK_PROMPT: promptFor(book)},
@@ -218,6 +219,7 @@ console.error(`[worker] spawn failed: ${err.message}`);
 resolve();
 });
 child.on("close", async (code) => {
+clearInterval(beat);
 console.log(`[worker] harness exited code=${code}`);
 if (dir) {
 const fresh = sessionIdsFor(dir).filter((id) =>!before.has(id));
