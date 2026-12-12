@@ -146,7 +146,7 @@
       <div class="row"><span><label>节奏</label><input data-style="pace" placeholder="中速"></span>
       <span><label>对白</label><input data-style="dialogue" placeholder="适中"></span></div>
       <label>单节长度</label><input data-style="chapterLength" placeholder="1200-2000字">
-      <h2>写作模型（与 DSH / magpie 同步）</h2>
+      <h2>写作模型（与 DSH / magpie 同步） <button id="saveWriterModel" class="primary" style="width:auto;padding:4px 14px;font-size:13px;vertical-align:middle">保存模型</button></h2>
       <label>Provider</label><select id="writerProvider"></select>
       <label>Model</label><select id="writerModel"></select>
       <label>推理强度</label><select id="writerReasoning"></select>
@@ -427,6 +427,11 @@ async function saveWriterModel() {
 $("writerProvider").onchange = () => { renderWriterModels({}); saveWriterModel(); };
 $("writerModel").onchange = () => { renderWriterReasoning({}); saveWriterModel(); };
 $("writerReasoning").onchange = () => saveWriterModel();
+$("saveWriterModel").onclick = async () => {
+  await saveWriterModel();
+  $("saveWriterModel").textContent = "已保存 ✓";
+  setTimeout(() => $("saveWriterModel").textContent = "保存模型", 2000);
+};
 loadModelCatalog();
 
 function renderSettings() {
