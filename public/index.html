@@ -56,6 +56,11 @@
   .lore-item, .job-item { border:1px solid var(--line); border-radius:10px; padding:9px 11px; margin-bottom:8px; background:var(--panel); }
   .lore-item .keys { color:var(--accent); font-size:12px; }
   .hidden { display:none !important; }
+  .modal-backdrop { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:flex-start; justify-content:center; z-index:50; overflow-y:auto; padding:40px 16px; }
+  .modal { background:var(--panel); border:1px solid var(--line); border-radius:16px; width:min(640px,100%); padding:22px 26px; font-family:system-ui,sans-serif; box-shadow:0 18px 60px rgba(0,0,0,.4); }
+  .modal h2 { margin:0 0 4px; font-size:19px; color:var(--text); }
+  .modal .skill-scroll { max-height:180px; overflow-y:auto; border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin:6px 0 10px; }
+  .scope-tag { font-size:11px; border:1px solid var(--accent); color:var(--accent); border-radius:999px; padding:1px 8px; margin-left:8px; vertical-align:2px; }
   @media (max-width:1000px) { main { grid-template-columns:1fr; height:auto; } aside { border:none; } section.read { padding:20px; } }
 </style>
 </head>
@@ -75,15 +80,7 @@
   <aside>
     <h2>书架</h2>
     <div id="books"></div>
-    <h2>新建一本书</h2>
-    <input id="newTitle" placeholder="书名">
-    <textarea id="newSetting" placeholder="原始素材：世界观 / 人物 / 残缺章节 / 片段都可以粘进来"></textarea>
-    <label><input type="checkbox" id="newAnalyze" checked style="width:auto"> 让 agent 先分析补全设定（世界观/人物/文风/词条）再生成</label>
-    <label>写作模型</label>
-    <select id="newProvider"></select>
-    <div class="row"><select id="newModel"></select><select id="newReasoning"></select></div>
-    <input id="newOpening" placeholder="开篇走向（可选，分析完成后自动排队生成）">
-    <button class="primary" id="createBook">创建</button>
+    <button class="primary" id="openNewBook" style="width:100%;margin-top:10px;padding:9px">＋ 新建一本书</button>
     <h2>故事树 <span class="small" id="statsLine"></span></h2>
     <input id="treeSearch" placeholder="搜索节点标题/走向…">
     <label><input type="checkbox" id="favOnly" style="width:auto"> 只看收藏 ★</label>
@@ -95,6 +92,8 @@
   </section>
 
   <aside class="right">
+    <div class="small" style="margin-bottom:8px">当前书<span class="scope-tag">右侧配置只作用于这本书</span></div>
+    <div id="currentBookTitle" style="font-weight:600;margin-bottom:12px">（未选书）</div>
     <div class="tabs" id="tabs">
       <button data-tab="go" class="on">走向</button>
       <button data-tab="setting">设定</button>
@@ -199,6 +198,32 @@
     </div>
   </aside>
 </main>
+
+<div class="modal-backdrop hidden" id="newBookModal">
+  <div class="modal">
+    <h2>新建一本书<span class="scope-tag">新书配置</span></h2>
+    <div class="small" style="margin-bottom:14px">这里填的模型与提示词只决定这本新书；建好后在右侧「设定」页可随时改。</div>
+    <label>书名</label>
+    <input id="newTitle" placeholder="书名">
+    <label>原始素材</label>
+    <textarea id="newSetting" style="min-height:130px" placeholder="世界观 / 人物 / 残缺章节 / 片段都可以粘进来"></textarea>
+    <label><input type="checkbox" id="newAnalyze" checked style="width:auto"> 让 agent 先分析补全设定（世界观/人物/文风/词条）再生成</label>
+    <h2 style="margin-top:16px">写作模型（与 DSH / magpie 同步）</h2>
+    <label>Provider</label><select id="newProvider"></select>
+    <div class="row"><span><label>Model</label><select id="newModel"></select></span><span><label>推理强度</label><select id="newReasoning"></select></span></div>
+    <h2 style="margin-top:16px">携带提示词文件 / 技能</h2>
+    <div class="small">勾选 DSH 里挂载的技能，这本书的每个生成会话都会先加载遵循。</div>
+    <div class="skill-scroll" id="newSkillList"></div>
+    <div class="row"><input id="newCustomPromptPath" placeholder="或填自定义提示词文件绝对路径"><button id="newAddPromptFile">添加</button></div>
+    <div id="newCustomPromptList" class="small"></div>
+    <h2 style="margin-top:16px">开篇</h2>
+    <input id="newOpening" placeholder="开篇走向（可选，分析完成后自动排队生成）">
+    <div class="row" style="margin-top:14px">
+      <button class="primary" id="createBook" style="flex:2;padding:10px">创建这本书</button>
+      <button id="closeNewBook" style="flex:1;padding:10px">取消</button>
+    </div>
+  </div>
+</div>
 <script>
 const $ = (id) => document.getElementById(id);
 let bookId = localStorage.getItem("tb-book") || null;
@@ -260,6 +285,7 @@ async function refreshBooks() {
 async function refreshTree() {
   if (!bookId) { tree = null; $("tree").innerHTML = ""; return; }
   tree = await api(`/api/books/${bookId}/tree`);
+  $("currentBookTitle").textContent = `《${tree.book.title}》`;
   if (!nodeId || !tree.nodes.some(n => n.id === nodeId))
     nodeId = tree.book.currentNodeId || tree.nodes.find(n => n.status === "done")?.id || tree.nodes[0]?.id || null;
   const st = tree.stats;
@@ -535,6 +561,7 @@ loadSkills();
 function renderSettings() {
   if (!tree || document.activeElement?.closest?.("#tab-setting")) return;
   const b = tree.book;
+  $("currentBookTitle").textContent = `《${b.title}》`;
   $("authorNote").value = b.authorNote || "";
   document.querySelectorAll("[data-section]").forEach(el => el.value = b.settingSections?.[el.dataset.section] || "");
   document.querySelectorAll("[data-style]").forEach(el => el.value = b.styleProfile?.[el.dataset.style] || "");
@@ -630,6 +657,23 @@ $("ctxRefresh").onclick = refreshContext;
 
 async function refreshAll() { await refreshStatus(); await refreshBooks(); await refreshTree(); }
 
+let newCustomPromptFiles = [];
+function renderNewSkills() {
+  $("newSkillList").innerHTML = skillCatalog.map(sk =>
+    `<label style="display:block"><input type="checkbox" data-new-skill="${esc(sk.path)}" data-name="${esc(sk.name)}" style="width:auto"> ${esc(sk.name)} <span class="small">${esc(sk.description.slice(0, 60))}</span></label>`
+  ).join("") || '<span class="small">DSH skills 目录里还没有技能，可在下方填提示词文件路径。</span>';
+  $("newCustomPromptList").innerHTML = newCustomPromptFiles.map(f => `已添加：${esc(f.name)}`).join("<br>");
+}
+$("openNewBook").onclick = () => { renderNewModel(); renderNewSkills(); $("newBookModal").classList.remove("hidden"); $("newTitle").focus(); };
+$("closeNewBook").onclick = () => $("newBookModal").classList.add("hidden");
+$("newBookModal").addEventListener("click", (e) => { if (e.target === $("newBookModal")) $("newBookModal").classList.add("hidden"); });
+$("newAddPromptFile").onclick = () => {
+  const path = $("newCustomPromptPath").value.trim();
+  if (!path) return;
+  newCustomPromptFiles.push({ name: path.split("/").pop(), path });
+  $("newCustomPromptPath").value = "";
+  renderNewSkills();
+};
 $("createBook").onclick = async () => {
   try {
     const analyze = $("newAnalyze").checked;
@@ -639,9 +683,16 @@ $("createBook").onclick = async () => {
       setting: analyze ? undefined : $("newSetting").value,
       analyze,
       writerModel: { provider: $("newProvider").value, model: $("newModel").value, reasoningEffort: $("newReasoning").value },
+      promptFiles: [
+        ...[...document.querySelectorAll("[data-new-skill]:checked")].map(el => ({ name: el.dataset.name, path: el.dataset.newSkill })),
+        ...newCustomPromptFiles,
+      ],
       openingIntent: $("newOpening").value || undefined,
     });
-    bookId = book.id; nodeId = openingJob?.nodeId || null; persist(); refreshAll();
+    bookId = book.id; nodeId = openingJob?.nodeId || null; persist();
+    $("newBookModal").classList.add("hidden");
+    newCustomPromptFiles = [];
+    refreshAll();
   } catch (e) { alert(e.message); }
 };
 $("customGo").onclick = async () => {
