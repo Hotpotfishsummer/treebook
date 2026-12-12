@@ -150,7 +150,7 @@
       <label>Provider</label><select id="writerProvider"></select>
       <label>Model</label><select id="writerModel"></select>
       <label>推理强度</label><select id="writerReasoning"></select>
-      <div class="small" id="modelCatalogNote">模型列表来自 DSH 的 magpie 目录，每本书独立保存；选「harness 默认」则跟随 DSH 默认模型。</div>
+      <div class="small" id="modelCatalogNote">模型列表来自 DSH 的 magpie 目录；选择后立即保存到本书，不用点保存设定。选「harness 默认」则跟随 DSH 默认模型。</div>
       <h2>规则</h2>
       <label>必须（每行一条）</label><textarea id="rulesMust"></textarea>
       <label>禁止（每行一条）</label><textarea id="rulesNever"></textarea>
@@ -417,8 +417,16 @@ function renderWriterReasoning(wm) {
     [{ value: "", label: "（默认）" }, ...(model?.reasoningEfforts || []).map(r => ({ value: r, label: r }))],
     wm.reasoningEffort || "");
 }
-$("writerProvider").onchange = () => renderWriterModels({});
-$("writerModel").onchange = () => renderWriterReasoning({});
+async function saveWriterModel() {
+  if (!bookId) return;
+  const wm = { provider: $("writerProvider").value, model: $("writerModel").value, reasoningEffort: $("writerReasoning").value };
+  await api(`/api/books/${bookId}/settings`, { writerModel: wm });
+  if (tree) tree.book.writerModel = wm;
+  $("modelCatalogNote").textContent = `已保存到本书：${wm.provider || "harness 默认"} / ${wm.model || "默认"} / ${wm.reasoningEffort || "默认"}。下一次生成即用这个模型。`;
+}
+$("writerProvider").onchange = () => { renderWriterModels({}); saveWriterModel(); };
+$("writerModel").onchange = () => { renderWriterReasoning({}); saveWriterModel(); };
+$("writerReasoning").onchange = () => saveWriterModel();
 loadModelCatalog();
 
 function renderSettings() {
