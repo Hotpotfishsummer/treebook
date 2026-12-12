@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// harness-worker: the "active" wake adapter.
+// harness-worker: the "active" wake adapter for 树书.
 //
 // The scaffold never calls a model. This runner watches the job queue and,
 // when a book has queued jobs, spawns your existing agent harness (dsh
@@ -7,133 +7,258 @@
 // task_next -> write -> node_commit for that book. All writing intelligence
 // stays in the harness.
 //
+// Workspace layout (so generation is visible inside dsh):
+//
+// $TREEBOOK_WORKSPACE_ROOT/ 树书大工作区 (default
+// AGENTS.md ~/dsh-workspace/projects/treebook)
+// books/
+// <书名slug>-<id后6位>/ 每本书一个小文件夹
+// AGENTS.md 本书约定（bookId/模型/流程）
+// notes/ harness 可自由使用的草稿区
+//
+// The harness is spawned with cwd = the book folder, so dsh records the
+// session under that workspace; the runner also registers the big workspace
+// and the book folder in dsh's workspace registry (storages/workspace.json)
+// and attaches the new session id, so both show up in the dsh sidebar.
+// Set TREEBOOK_WORKSPACE_ROOT="" to disable all of this.
+//
 // Model selection, in order:
-//   1. Per book: writerModel set in the reader's 设定 tab. The runner turns
-//      it into a dsh --patch overlay overriding agent-default-model, so each
-//      book can be written by a different model.
-//   2. Env defaults: TREEBOOK_MODEL_PROVIDER / TREEBOOK_MODEL /
-//      TREEBOOK_MODEL_REASONING.
-//   3. Neither: the harness profile's own default model.
+// 1. Per book: writerModel set in the reader's 设定 tab. The runner turns
+// it into a dsh --patch overlay overriding agent-default-model.
+// 2. Env defaults: TREEBOOK_MODEL_PROVIDER / TREEBOOK_MODEL /
+// TREEBOOK_MODEL_REASONING.
+// 3. Neither: the harness profile's own default model.
 //
 // Env:
-//   TREEBOOK_URL        default http://127.0.0.1:8787
-//   TREEBOOK_HARNESS_CMD  shell command template; $TREEBOOK_PROMPT is set.
-//                         Default builds a dsh headless command (with --patch
-//                         when a model is selected).
-//   TREEBOOK_POLL_MS    default 5000
-//   TREEBOOK_WORKER_ID  default dsh-worker
+// TREEBOOK_URL default http://127.0.0.1:8787
+// TREEBOOK_HARNESS_CMD shell command template; $TREEBOOK_PROMPT is set.
+// TREEBOOK_POLL_MS default 5000
+// TREEBOOK_WORKER_ID default dsh-worker
+// TREEBOOK_WORKSPACE_ROOT default ~/dsh-workspace/projects/treebook
+// DSH_HOME default ~/dsh/dsh-home (registry + sessions)
 //
 // Usage: node examples/harness-worker.mjs [--once]
 
-import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawn} from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync} from "node:fs";
+import { homedir, tmpdir} from "node:os";
+import { join} from "node:path";
+import { randomUUID} from "node:crypto";
 
 const BASE = (process.env.TREEBOOK_URL || "http://127.0.0.1:8787").replace(/\/$/, "");
 const POLL_MS = Number(process.env.TREEBOOK_POLL_MS || 5000);
 const WORKER_ID = process.env.TREEBOOK_WORKER_ID || "dsh-worker";
 const ONCE = process.argv.includes("--once");
+const WS_ROOT =
+process.env.TREEBOOK_WORKSPACE_ROOT === ""
+? ""
+: process.env.TREEBOOK_WORKSPACE_ROOT || join(homedir(), "dsh-workspace", "projects", "treebook");
+const DSH_HOME = process.env.DSH_HOME || join(homedir(), "dsh", "dsh-home");
 
 const promptFor = (book) =>
-  `你是 treebook 的写作 worker。循环执行：调用 mcp__treebook__task_next` +
-  `（workerId=${WORKER_ID}，waitSeconds=0，bookId=${book.id}）领取一个任务；` +
-  `如果返回没有任务就结束并汇报写了几节。领到任务后，严格按返回的 context` +
-  `（设定/文风/规则/作者注/词条/前情/状态）和 intent 写正文，然后调用 ` +
-  `mcp__treebook__node_commit 交稿，字段齐全：title、body、summary、` +
-  `stateAfter（完整状态快照）、hooks（3 个走向）、loreUpdates。交稿后继续领下一个。` +
-  `不要做与 treebook 无关的任何事，不要修改任何文件。`;
+`《${book.title}》\n` +
+`你是树书（treebook）的写作 worker。循环执行：调用 mcp__treebook__task_next` +
+`（workerId=${WORKER_ID}，waitSeconds=0，bookId=${book.id}）领取一个任务；` +
+`如果返回没有任务就结束并汇报写了几节。领到任务后，严格按返回的 context` +
+`（设定/文风/规则/作者注/词条/前情/状态）和 intent 写正文，然后调用 ` +
+`mcp__treebook__node_commit 交稿，字段齐全：title、body、summary、` +
+`stateAfter（完整状态快照）、hooks（3 个走向）、loreUpdates。交稿后继续领下一个。` +
+`不要做与树书无关的任何事。草稿可写进当前目录 notes/，不要改 AGENTS.md。`;
 
 async function getJson(path) {
-  const res = await fetch(BASE + path);
-  if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
-  return res.json();
+const res = await fetch(BASE + path);
+if (!res.ok) throw new Error(`${path} -> HTTP ${res.status}`);
+return res.json();
+}
+
+async function heartbeat() {
+try {
+await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/heartbeat`, { method: "POST"});
+} catch {}
 }
 
 function modelFor(book) {
-  const wm = book.writerModel || {};
-  const provider = wm.provider || process.env.TREEBOOK_MODEL_PROVIDER || "";
-  const model = wm.model || process.env.TREEBOOK_MODEL || "";
-  const reasoningEffort = wm.reasoningEffort || process.env.TREEBOOK_MODEL_REASONING || "";
-  return model ? { provider, model, reasoningEffort } : null;
+const wm = book.writerModel || {};
+const provider = wm.provider || process.env.TREEBOOK_MODEL_PROVIDER || "";
+const model = wm.model || process.env.TREEBOOK_MODEL || "";
+const reasoningEffort = wm.reasoningEffort || process.env.TREEBOOK_MODEL_REASONING || "";
+return model? { provider, model, reasoningEffort}: null;
 }
 
 function commandFor(book) {
-  if (process.env.TREEBOOK_HARNESS_CMD) return process.env.TREEBOOK_HARNESS_CMD;
-  const m = modelFor(book);
-  let patch = "";
-  if (m) {
-    const file = join(tmpdir(), `treebook-model-${book.id}.yml`);
-    writeFileSync(
-      file,
-      [
-        "- id: agent-default-model",
-        "  config:",
-        ...(m.provider ? [`    provider: ${JSON.stringify(m.provider)}`] : []),
-        `    model: ${JSON.stringify(m.model)}`,
-        ...(m.reasoningEffort ? [`    reasoningEffort: ${JSON.stringify(m.reasoningEffort)}`] : []),
-        "",
-      ].join("\n"),
-    );
-    patch = ` --patch ${JSON.stringify(file)}`;
-  }
-  return `dsh headless${patch} --approval-policy never "$TREEBOOK_PROMPT"`;
+if (process.env.TREEBOOK_HARNESS_CMD) return process.env.TREEBOOK_HARNESS_CMD;
+const m = modelFor(book);
+let patch = "";
+if (m) {
+const file = join(tmpdir(), `treebook-model-${book.id}.yml`);
+writeFileSync(
+file,
+[
+"- id: agent-default-model",
+" config:",
+...(m.provider? [` provider: ${JSON.stringify(m.provider)}`]: []),
+` model: ${JSON.stringify(m.model)}`,
+...(m.reasoningEffort? [` reasoningEffort: ${JSON.stringify(m.reasoningEffort)}`]: []),
+"",
+].join("\n"),
+);
+patch = ` --patch ${JSON.stringify(file)}`;
+}
+return `dsh headless${patch} --approval-policy never "$TREEBOOK_PROMPT"`;
 }
 
+// ---- workspace layout -------------------------------------------------
+
+function bookDir(book) {
+const slug = book.title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "book";
+return join(WS_ROOT, "books", `${slug}-${book.id.slice(-6)}`);
+}
+
+function ensureFile(path, content) {
+if (!existsSync(path)) writeFileSync(path, content);
+}
+
+function ensureWorkspace(book) {
+if (!WS_ROOT) return undefined;
+const dir = bookDir(book);
+mkdirSync(join(dir, "notes"), { recursive: true});
+ensureFile(
+join(WS_ROOT, "AGENTS.md"),
+`# 树书 treebook\n\n` +
+`这是「树书」的大工作区：treebook 分支写作脚手架 + dsh 写作 worker。\n` +
+`每本书在 \`books/<书名>-<id>/\` 下有自己的文件夹，生成会话在对应书的\n` +
+`文件夹里展开，可以在 dsh 侧栏按书查看生成过程。\n\n` +
+`- 设定/文风/规则/词条的真源在 treebook 阅读器里，不在本目录；\n` +
+` 本目录的 AGENTS.md 只是给 harness 的约定说明。\n` +
+`- 写作闭环：mcp__treebook__task_next 领任务 → 按 context 写正文 →\n` +
+` mcp__treebook__node_commit 交稿。\n`,
+);
+const m = modelFor(book);
+ensureFile(
+join(dir, "AGENTS.md"),
+`# 《${book.title}》\n\n` +
+`- treebook bookId: \`${book.id}\`\n` +
+`- 写作模型: ${m? `${m.provider}/${m.model}`: "harness 默认"}\n` +
+`- 阅读器: ${BASE}/\n\n` +
+`本文件夹是这本书在 dsh 里的生成工作区。设定、文风、规则、词条、\n` +
+`作者注都在 treebook 里维护，写作时以 task_next 返回的 context 为准；\n` +
+`这里的 notes/ 可以放草稿和备忘。不要改本文件。\n`,
+);
+return dir;
+}
+
+// dsh stores sessions under sessions/<cwd with / replaced by ->/session-<uuid>
+function sessionIdsFor(dir) {
+const encoded = dir.replaceAll("/", "-");
+const base = join(DSH_HOME, "sessions", encoded);
+if (!existsSync(base)) return [];
+return readdirSync(base).filter((n) => n.startsWith("session-"));
+}
+
+// Register workspaces + attach sessions in dsh's registry so they appear in
+// the sidebar. Best-effort: never let registry trouble block writing.
+function registerWorkspaces(book, dir, newSessionIds) {
+if (!WS_ROOT) return;
+const registryPath = join(DSH_HOME, "storages", "workspace.json");
+try {
+const reg = JSON.parse(readFileSync(registryPath, "utf8"));
+const table = reg.tables.workspaces;
+const now = new Date().toISOString();
+let changed = false;
+const ensure = (path, title, sessionIds) => {
+let entry = Object.values(table).find((w) => w.path === path);
+if (!entry) {
+const id = randomUUID();
+entry = { path, title, sessionIds: [], createdAt: now, updatedAt: now};
+table[id] = entry;
+reg.global.workspaceIds.push(id);
+changed = true;
+console.log(`[worker] registered dsh workspace: ${title} (${path})`);
+}
+for (const sid of sessionIds) {
+if (!entry.sessionIds.includes(sid)) {
+entry.sessionIds.push(sid);
+changed = true;
+}
+}
+if (changed) entry.updatedAt = now;
+};
+ensure(WS_ROOT, "树书 treebook", []);
+ensure(dir, `树书·《${book.title}》`, newSessionIds);
+if (changed) {
+const tmp = registryPath + ".treebook-tmp";
+writeFileSync(tmp, JSON.stringify(reg, null, 2));
+renameSync(tmp, registryPath);
+}
+} catch (err) {
+console.error(`[worker] workspace registry update failed: ${err.message}`);
+}
+}
+
+// ---- run ---------------------------------------------------------------
+
 function runHarness(book) {
-  return new Promise((resolve) => {
-    const cmd = commandFor(book);
-    const m = modelFor(book);
-    console.log(
-      `[worker] book=${book.title} queued=${book.queuedJobs} model=${m ? `${m.provider}/${m.model}` : "(harness default)"}`,
-    );
-    console.log(`[worker] $ ${cmd}`);
-    const child = spawn("sh", ["-c", cmd], {
-      env: { ...process.env, TREEBOOK_PROMPT: promptFor(book) },
-      stdio: "inherit",
-    });
-    child.on("error", (err) => {
-      console.error(`[worker] spawn failed: ${err.message}`);
-      resolve();
-    });
-    child.on("close", async (code) => {
-      console.log(`[worker] harness exited code=${code}`);
-      // A crashed harness may leave a job claimed; release it for retry.
-      try {
-        const res = await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/release`, { method: "POST" });
-        const { released } = await res.json();
-        if (released) console.log(`[worker] released ${released} stranded claimed job(s)`);
-      } catch {}
-      resolve();
-    });
-  });
+return new Promise((resolve) => {
+const cmd = commandFor(book);
+const m = modelFor(book);
+const dir = ensureWorkspace(book);
+const before = dir? new Set(sessionIdsFor(dir)): new Set();
+console.log(
+`[worker] book=${book.title} queued=${book.queuedJobs} model=${m? `${m.provider}/${m.model}`: "(harness default)"}` +
+(dir? ` cwd=${dir}`: ""),
+);
+console.log(`[worker] $ ${cmd}`);
+const child = spawn("sh", ["-c", cmd], {
+cwd: dir,
+env: {...process.env, TREEBOOK_PROMPT: promptFor(book)},
+stdio: "inherit",
+});
+child.on("error", (err) => {
+console.error(`[worker] spawn failed: ${err.message}`);
+resolve();
+});
+child.on("close", async (code) => {
+console.log(`[worker] harness exited code=${code}`);
+if (dir) {
+const fresh = sessionIdsFor(dir).filter((id) =>!before.has(id));
+if (fresh.length) console.log(`[worker] dsh session(s): ${fresh.join(", ")}`);
+registerWorkspaces(book, dir, fresh);
+}
+try {
+const res = await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/release`, { method: "POST"});
+const { released} = await res.json();
+if (released) console.log(`[worker] released ${released} stranded claimed job(s)`);
+} catch {}
+await heartbeat();
+resolve();
+});
+});
 }
 
 async function tick() {
-  const books = await getJson("/api/books");
-  const busy = books.filter((b) => b.queuedJobs > 0);
-  for (const book of busy) {
-    const started = Date.now();
-    await runHarness(book);
-    // Fast exit with jobs still queued usually means the model channel is
-    // down; cool down instead of hammering it every poll.
-    if (Date.now() - started < 30000) {
-      const after = await getJson("/api/books").catch(() => []);
-      if (after.some((b) => b.id === book.id && b.queuedJobs > 0)) {
-        console.log("[worker] harness exited fast with queue remaining; cooling down 60s");
-        await new Promise((r) => setTimeout(r, 60000));
-      }
-    }
-  }
-  return busy.length;
+await heartbeat();
+const books = await getJson("/api/books");
+const busy = books.filter((b) => b.queuedJobs > 0);
+for (const book of busy) {
+const started = Date.now();
+await runHarness(book);
+if (Date.now() - started < 30000) {
+const after = await getJson("/api/books").catch(() => []);
+if (after.some((b) => b.id === book.id && b.queuedJobs > 0)) {
+console.log("[worker] harness exited fast with queue remaining; cooling down 60s");
+await new Promise((r) => setTimeout(r, 60000));
+}
+}
+}
+return busy.length;
 }
 
 for (;;) {
-  try {
-    await tick();
-  } catch (err) {
-    console.error(`[worker] ${err.message}`);
-  }
-  if (ONCE) break;
-  await new Promise((r) => setTimeout(r, POLL_MS));
+try {
+await tick();
+} catch (err) {
+console.error(`[worker] ${err.message}`);
+}
+if (ONCE) break;
+await new Promise((r) => setTimeout(r, POLL_MS));
 }

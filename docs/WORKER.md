@@ -55,3 +55,22 @@ dsh.service 即可。
 provider / model 的取值来自 harness 自己的模型目录
 （dsh 的 settings.yaml providers 列表），treebook 只透传字符串，
 不校验、不调用。
+
+## dsh 工作区结构
+
+生成任务在 dsh 里以「新建会话」的形式展开，目录结构：
+
+```
+~/dsh-workspace/projects/treebook/     树书大工作区（侧栏：树书 treebook）
+  AGENTS.md
+  books/
+    <书名>-<id后6位>/                  每本书一个小文件夹（侧栏：树书·《书名》）
+      AGENTS.md                        本书约定（bookId / 模型 / 阅读器地址）
+      notes/                           harness 草稿区
+```
+
+worker 拉起 harness 时 cwd 设为该书文件夹，dsh 会把会话记在这个工作区下；
+worker 还会把大工作区和书文件夹注册进 dsh 的 workspace registry 并挂上
+新会话 id，所以在 dsh 侧栏能按书看到每次生成的完整过程，也能点进会话
+继续追问或调整。设定真源仍在 treebook 阅读器，工作区里的 AGENTS.md
+只是约定说明。`TREEBOOK_WORKSPACE_ROOT=""` 可关闭整套工作区逻辑。

@@ -547,6 +547,12 @@ export class Treebook {
     this.store.saveWorkers(bookId, workers);
   }
 
+  /** Presence ping from the worker runner, so the reader shows online even
+   *  between harness spawns (the harness itself only heartbeats on claim). */
+  workerHeartbeat(workerId: string): void {
+    this.heartbeat(this.store.load(), workerId, null);
+  }
+
   workerStatus(): Array<{ id: string; lastSeenAt: string; online: boolean }> {
     const s = this.store.load();
     const cutoff = Date.now() - 90_000;

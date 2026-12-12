@@ -97,6 +97,11 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
       if (req.method === "GET" && route === "/api/status") {
         return sendJson(res, 200, core.queueSummary());
       }
+      const heartbeatMatch = route.match(/^\/api\/workers\/([^/]+)\/heartbeat$/);
+      if (req.method === "POST" && heartbeatMatch) {
+        core.workerHeartbeat(decodeURIComponent(heartbeatMatch[1]));
+        return sendJson(res, 200, { ok: true });
+      }
       const releaseMatch = route.match(/^\/api\/workers\/([^/]+)\/release$/);
       if (req.method === "POST" && releaseMatch) {
         return sendJson(res, 200, { released: core.releaseWorkerJobs(decodeURIComponent(releaseMatch[1])) });

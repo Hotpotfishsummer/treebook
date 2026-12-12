@@ -229,7 +229,7 @@ async function refreshStatus() {
     const online = s.workers.filter(w => w.online);
     $("workerStatus").innerHTML = online.length
       ? `worker: <span class="on">● ${online.map(w=>esc(w.id)).join(", ")}</span>`
-      : `worker: <span class="off">● 离线（启动 harness 并让它调用 task_next）</span>`;
+      : `worker: <span class="off">● 离线（检查 treebook-worker 服务）</span>`;
     $("queueStatus").textContent = `队列 ${s.queued} · 生成中 ${s.claimed}`;
   } catch {}
 }
