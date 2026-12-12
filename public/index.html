@@ -47,7 +47,16 @@
   .crumbs a { color:var(--muted); cursor:pointer; text-decoration:none; } .crumbs a:hover { color:var(--accent); }
   article h1 { font-size:26px; margin:0 0 6px; }
   article .meta { color:var(--muted); font-family:system-ui,sans-serif; font-size:13px; margin-bottom:14px; }
-  article .body { font-size:var(--read-size); line-height:1.95; white-space:pre-wrap; max-width:760px; }
+  article .body { font-size:var(--read-size); line-height:var(--read-lh,1.95); white-space:pre-wrap; max-width:var(--read-width,760px); }
+  body.focus header, body.focus aside, body.focus .splitter { display:none !important; }
+  body.focus main { grid-template-columns:1fr !important; height:100vh; }
+  body.focus section.read { padding:40px 24px; }
+  body.focus article { max-width:820px; margin:0 auto; }
+  #focusExit { position:fixed; top:14px; right:16px; z-index:60; display:none; }
+  body.focus #focusExit { display:block; }
+  .queue-group { margin-bottom:14px; }
+  .queue-group h3 { font-size:13px; color:var(--muted); margin:10px 0 6px; font-family:system-ui,sans-serif; }
+  .slot-dots { letter-spacing:3px; color:var(--accent); }
   .actions { display:flex; gap:7px; flex-wrap:wrap; margin:10px 0 18px; font-family:system-ui,sans-serif; }
   .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:12px; margin:16px 0 26px; max-width:900px; }
   .card { border:1px solid var(--line); border-radius:12px; padding:14px; background:var(--panel); cursor:pointer; font-family:system-ui,sans-serif; }
@@ -87,6 +96,9 @@
   <button id="toggleLeft" title="收起/展开左侧书架与故事树">◧ 左栏</button>
   <button id="toggleRight" title="收起/展开右侧当前书配置">◨ 右栏</button>
   <button id="fontMinus">A-</button><button id="fontPlus">A+</button>
+  <label>行宽 <select id="readWidth" style="width:auto;margin:0"><option value="620">窄</option><option value="760">中</option><option value="920">宽</option></select></label>
+  <label>行距 <select id="readLh" style="width:auto;margin:0"><option value="1.7">紧</option><option value="1.95">中</option><option value="2.3">松</option></select></label>
+  <button id="focusBtn" title="专注阅读（F 键切换，Esc 退出）">⛶ 专注</button>
   <select id="themeSel" style="width:auto;margin:0"><option value="dark">深色</option><option value="sepia">护眼</option><option value="light">浅色</option></select>
 </header>
 <main id="layout">
@@ -204,6 +216,7 @@
 
     <div class="tabpage hidden" id="tab-queue">
       <h2>生成队列</h2>
+      <div class="small" id="queueSlots"></div>
       <div id="jobList"></div>
     </div>
 
@@ -215,6 +228,7 @@
     </div>
   </aside>
 </main>
+<button id="focusExit">退出专注 (Esc)</button>
 
 <div class="modal-backdrop hidden" id="newBookModal">
   <div class="modal">
@@ -269,6 +283,17 @@ const applySize = () => document.documentElement.style.setProperty("--read-size"
 applySize();
 $("fontPlus").onclick = () => { readSize = Math.min(24, readSize + 1); localStorage.setItem("tb-read-size", readSize); applySize(); };
 $("fontMinus").onclick = () => { readSize = Math.max(14, readSize - 1); localStorage.setItem("tb-read-size", readSize); applySize(); };
+for (const [id, varName, key] of [["readWidth", "--read-width", "tb-read-width"], ["readLh", "--read-lh", "tb-read-lh"]]) {
+  const saved = localStorage.getItem(key);
+  if (saved) { $(id).value = saved; document.documentElement.style.setProperty(varName, id === "readWidth" ? saved + "px" : saved); }
+  $(id).onchange = () => {
+    localStorage.setItem(key, $(id).value);
+    document.documentElement.style.setProperty(varName, id === "readWidth" ? $(id).value + "px" : $(id).value);
+  };
+}
+const toggleFocus = () => document.body.classList.toggle("focus");
+$("focusBtn").onclick = toggleFocus;
+$("focusExit").onclick = () => document.body.classList.remove("focus");
 
 // tabs
 document.querySelectorAll("#tabs button").forEach(btn => btn.onclick = () => {
@@ -737,19 +762,34 @@ $("loreClear").onclick = () => { ["loreId","loreTitle","loreCategory","loreKeys"
 
 function renderJobs() {
   if (!tree) return;
-  const jobs = tree.jobs.slice(0, 30);
-  $("jobList").innerHTML = jobs.map(j =>
-    `<div class="job-item"><b>${esc(j.intent)}</b>
-     <div class="small">${triggerText[j.trigger] || j.trigger}${j.modifier ? " · " + esc(j.modifier) : ""} · ${statusText[j.status] || j.status} · 优先级 ${j.priority}${j.error ? " · " + esc(j.error) : ""}</div>
+  const doneIds = new Set(tree.nodes.filter(n => n.status === "done").map(n => n.id));
+  const nodeById = new Map(tree.nodes.map(n => [n.id, n]));
+  const active = tree.jobs.filter(j => ["queued", "claimed"].includes(j.status));
+  const claimed = active.filter(j => j.status === "claimed");
+  const ready = active.filter(j => j.status === "queued" && (j.parentNodeId === null || doneIds.has(j.parentNodeId)));
+  const waiting = active.filter(j => j.status === "queued" && j.parentNodeId !== null && !doneIds.has(j.parentNodeId));
+  const history = tree.jobs.filter(j => !["queued", "claimed"].includes(j.status)).slice(0, 10);
+  const concurrency = Number($("concurrencySel").value || 3);
+  $("queueSlots").innerHTML = `并发槽位 <span class="slot-dots">${"●".repeat(Math.min(claimed.length, concurrency))}${"○".repeat(Math.max(0, concurrency - claimed.length))}</span> ${claimed.length}/${concurrency} 生成中 · ${ready.length} 可立即生成 · ${waiting.length} 等父节`;
+  const item = (j, note = "") => `<div class="job-item"><b>${esc(nodeById.get(j.nodeId)?.label || "")} ${esc(j.intent)}</b>
+     <div class="small">${triggerText[j.trigger] || j.trigger}${j.modifier ? " · " + esc(j.modifier) : ""}${j.guidance ? " · 按意见改写" : ""} · 优先级 ${j.priority}${note}${j.error ? " · " + esc(j.error) : ""}</div>
      <div class="row" style="margin-top:6px">
        ${["failed","cancelled","stale"].includes(j.status) ? `<button data-job-retry="${j.id}">重试</button>` : ""}
-       ${["queued","claimed"].includes(j.status) ? `<button data-job-cancel="${j.id}" class="danger">取消</button>` : ""}
-       <button data-job-node="${j.nodeId}">查看节点</button>
-     </div></div>`
-  ).join("") || '<div class="small">队列是空的</div>';
+       ${["queued","claimed"].includes(j.status) ? `<button data-job-cancel="${j.id}">取消</button>` : ""}
+     </div></div>`;
+  const group = (title, jobs, noteFn) => jobs.length
+    ? `<div class="queue-group"><h3>${title}（${jobs.length}）</h3>${jobs.map(j => item(j, noteFn ? noteFn(j) : "")).join("")}</div>` : "";
+  $("jobList").innerHTML =
+    group("生成中", claimed) +
+    group("可立即生成（无依赖）", ready) +
+    group("等待父节完成", waiting, j => {
+      const parent = nodeById.get(j.parentNodeId);
+      return parent ? ` · 等 ${esc(parent.label)}《${esc(parent.title || parent.intent)}》` : "";
+    }) +
+    group("最近完成/失败", history) ||
+    '<div class="small">队列为空。点击走向卡或拉起一键展开即可生成。</div>';
   document.querySelectorAll("[data-job-retry]").forEach(el => el.onclick = async () => { await api(`/api/jobs/${el.dataset.jobRetry}/retry`, {}); refreshAll(); });
   document.querySelectorAll("[data-job-cancel]").forEach(el => el.onclick = async () => { await api(`/api/jobs/${el.dataset.jobCancel}/cancel`, {}); refreshAll(); });
-  document.querySelectorAll("[data-job-node]").forEach(el => el.onclick = () => openNode(el.dataset.jobNode));
 }
 
 function renderPlans() {
@@ -843,7 +883,9 @@ $("planGo").onclick = async () => {
 $("exportBtn").onclick = () => { if (nodeId) location.href = `/api/nodes/${nodeId}/export`; };
 
 document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { document.body.classList.remove("focus"); $("newBookModal").classList.add("hidden"); return; }
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+  if (e.key === "f" || e.key === "F") { toggleFocus(); return; }
   const n = currentNode(); if (!n || !tree) return;
   if (/^[1-6]$/.test(e.key) && n.status === "done") {
     const hook = n.hooks[Number(e.key) - 1];
