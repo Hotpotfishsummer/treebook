@@ -166,9 +166,12 @@ if (!WS_ROOT) return;
 const dshUrl = (process.env.TREEBOOK_DSH_URL || "http://127.0.0.1:3085").replace(/\/$/, "");
 try {
 for (const [path, title, sessionIds] of [[WS_ROOT, "树书 treebook", []], [dir, `树书·《${book.title}》`, newSessionIds]]) {
+const tokenFile = process.env.TREEBOOK_DSH_TOKEN_FILE || join(DSH_HOME, "plugins", "dsh-treebook", "token");
+let token = "";
+try { token = readFileSync(tokenFile, "utf8").trim(); } catch {}
 const res = await fetch(`${dshUrl}/treebook-api/register`, {
 method: "POST",
-headers: { "content-type": "application/json" },
+headers: { "content-type": "application/json", "x-treebook-token": token },
 body: JSON.stringify({ path, title, sessionIds }),
 });
 const data = await res.json().catch(() => ({}));

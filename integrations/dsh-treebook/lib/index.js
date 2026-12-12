@@ -16,12 +16,27 @@
  */
 
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { timingSafeEqual } from "node:crypto";
 
 export const inject = ["webServer", "workspaceRegistry"];
 
 const PLUGIN = "dsh-treebook";
 const ALLOWED_BASE = resolve(process.env.TREEBOOK_DSH_BASE || "/home/hotpotfish/dsh-workspace/projects/treebook");
 const MAX_BODY_BYTES = 64 * 1024;
+// Shared secret with the treebook worker: routes are anonymous-admission
+// (the worker has no browser cookie) but require this header. Token lives
+// in a file next to the plugin, never in the repo.
+const TOKEN_FILE = process.env.TREEBOOK_DSH_TOKEN_FILE || new URL("../token", import.meta.url).pathname;
+function authorized(req) {
+  try {
+    const expected = Buffer.from(readFileSync(TOKEN_FILE, "utf8").trim());
+    const given = Buffer.from(String(req.headers["x-treebook-token"] || ""));
+    return expected.length > 0 && given.length === expected.length && timingSafeEqual(given, expected);
+  } catch {
+    return false;
+  }
+}
 
 function sendJson(res, status, data) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
@@ -52,6 +67,7 @@ export function apply(ctx, _config) {
   ctx.effect(() => {
     const offHealth = ctx.webServer.register({
       kind: "exact",
+      auth: "anonymous",
       path: "/treebook-api/health",
       handler: (req, res) => {
         if (req.method !== "GET") return sendJson(res, 405, { ok: false, error: "use GET" });
@@ -61,9 +77,11 @@ export function apply(ctx, _config) {
 
     const offRegister = ctx.webServer.register({
       kind: "exact",
+      auth: "anonymous",
       path: "/treebook-api/register",
       handler: async (req, res) => {
         if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, error: "bad treebook token" });
         try {
           const body = await readBody(req);
           const path = typeof body.path === "string" ? resolve(body.path) : "";
