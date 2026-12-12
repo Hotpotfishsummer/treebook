@@ -360,6 +360,34 @@ body: JSON.stringify({ sessionId }),
 }
 }
 }
+// Regression guard: prove the finished web-host session reloads cleanly
+// (resume+rename+dispose). A log-format break once made every session
+// unloadable while live turns looked fine; catch that class immediately.
+if (knownSessionId && code === 0) {
+try {
+const dshUrl = (process.env.TREEBOOK_DSH_URL || "http://127.0.0.1:3085").replace(/\/$/, "");
+const token = readFileSync(join(DSH_HOME, "plugins", "dsh-treebook", "token"), "utf8").trim();
+let ok = false, lastErr = "";
+for (let i = 0; i < 5 && !ok; i++) {
+await new Promise((r) => setTimeout(r, 2000));
+const res = await fetch(`${dshUrl}/treebook-api/rename`, {
+method: "POST",
+headers: { "content-type": "application/json", "x-treebook-token": token },
+body: JSON.stringify({ sessionId: knownSessionId, title: opts.sessionTitle || `《${book.title}》写作任务` }),
+}).catch((e) => ({ ok: false, json: async () => ({ error: e.message }) }));
+const data = await res.json().catch(() => ({}));
+ok = !!data.ok; lastErr = data.error || "";
+}
+if (ok) console.log(`[worker] session reload check ok: ${knownSessionId}`);
+else {
+console.error(`[worker] session reload check FAILED: ${knownSessionId} ${lastErr}`);
+await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/error`, {
+method: "POST", headers: { "content-type": "application/json" },
+body: JSON.stringify({ message: `会话日志校验失败 ${knownSessionId}: ${lastErr}` }),
+}).catch(() => {});
+}
+} catch {}
+}
 try {
 const res = await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/release`, { method: "POST"});
 const { released} = await res.json();
