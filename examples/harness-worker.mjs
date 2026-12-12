@@ -232,6 +232,15 @@ console.log(
 );
 console.log(`[worker] $ ${cmd}`);
 const beat = setInterval(heartbeat, 30000);
+// Attach the new session to the book workspace while it is still running,
+// so it shows in the dsh sidebar during generation, not only after exit.
+const attachTimer = dir ? setInterval(async () => {
+const fresh = sessionIdsFor(dir).filter((id) => !before.has(id) && !attachedLive.has(id));
+if (fresh.length) {
+fresh.forEach((id) => attachedLive.add(id));
+await registerWorkspaces(book, dir, fresh);
+}
+}, 8000) : null;
 const child = spawn("sh", ["-c", cmd], {
 cwd: dir,
 env: {...process.env, TREEBOOK_PROMPT: promptFor(book)},
@@ -243,6 +252,7 @@ resolve();
 });
 child.on("close", async (code) => {
 clearInterval(beat);
+if (attachTimer) clearInterval(attachTimer);
 console.log(`[worker] harness exited code=${code}`);
 if (dir) {
 const fresh = sessionIdsFor(dir).filter((id) =>!before.has(id));
