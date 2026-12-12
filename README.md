@@ -1,4 +1,6 @@
-# treebook
+# 树书 treebook
+
+「树书」= treebook 分支写作脚手架 + 外部 harness 写作 worker。
 
 Tree-structured ebook scaffold: a branching story graph (A → B1/B2/B3 → C1/C2/C3,
 side branches, jump links), a generation job queue, a reader web UI, and MCP tools

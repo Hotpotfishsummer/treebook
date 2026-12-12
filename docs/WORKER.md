@@ -1,4 +1,6 @@
-# 接入外部 harness（以 dsh / DeepSeek Harness 为例）
+# 树书：接入外部 harness（以 dsh / DeepSeek Harness 为例）
+
+「树书」指整套系统：treebook 脚手架 + 外部 harness 写作 worker。
 
 treebook 脚手架不调用任何模型。写作由外部 harness 完成，两种接入方式：
 
