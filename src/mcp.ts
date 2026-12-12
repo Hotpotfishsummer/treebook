@@ -57,6 +57,9 @@ export function buildMcpServer(core: Treebook): McpServer {
         styleProfile: z.record(z.string(), z.string()).optional(),
         rules: z.object({ must: z.array(z.string()).optional(), never: z.array(z.string()).optional() }).optional(),
         authorNote: z.string().optional(),
+        sourceMaterial: z.string().optional(),
+        analyze: z.boolean().optional(),
+        promptFiles: z.array(z.object({ name: z.string(), path: z.string() })).optional(),
         openingIntent: z.string().optional(),
       },
     },
@@ -282,11 +285,46 @@ export function buildMcpServer(core: Treebook): McpServer {
         styleProfile: z.record(z.string(), z.string()).optional(),
         rules: z.object({ must: z.array(z.string()).optional(), never: z.array(z.string()).optional() }).optional(),
         authorNote: z.string().optional(),
+        promptFiles: z.array(z.object({ name: z.string(), path: z.string() })).optional(),
       },
     },
     async ({ bookId, ...input }) => {
       try {
         return ok(core.updateBookSettings(bookId, input as never));
+      } catch (e) {
+        return err(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "book_get",
+    {
+      title: "Get book",
+      description: "Get a book's full settings, source material, analysis status and prompt files.",
+      inputSchema: { bookId: z.string() },
+    },
+    async ({ bookId }) => {
+      try {
+        return ok(core.getBook(bookId));
+      } catch (e) {
+        return err(e);
+      }
+    },
+  );
+
+  server.registerTool(
+    "analysis_complete",
+    {
+      title: "Complete source analysis",
+      description:
+        "Mark a book's source-material analysis done (after filling setting sections / lore via " +
+        "book_settings_update and lore_upsert). Queued opening jobs then proceed.",
+      inputSchema: { bookId: z.string(), summary: z.string() },
+    },
+    async ({ bookId, summary }) => {
+      try {
+        return ok(core.setAnalysis(bookId, "done", summary));
       } catch (e) {
         return err(e);
       }

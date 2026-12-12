@@ -13,6 +13,7 @@ import type {
   State,
   StoryNode,
   StyleProfile,
+  PromptFile,
   WriterModel,
   Trigger,
 } from "./types.js";
@@ -68,6 +69,10 @@ export function normalizeBook(book: Book): Book {
   book.authorNote = book.authorNote ?? "";
   book.writerModel = { provider: "", model: "", reasoningEffort: "", ...((book.writerModel ?? {}) as Partial<WriterModel>) };
   book.loreEntries = book.loreEntries ?? [];
+  book.sourceMaterial = book.sourceMaterial ?? "";
+  book.analysisStatus = book.analysisStatus ?? "none";
+  book.analysisSummary = book.analysisSummary ?? "";
+  book.promptFiles = book.promptFiles ?? [];
   return book;
 }
 
@@ -125,6 +130,9 @@ export class Treebook {
     rules?: Partial<BookRules>;
     authorNote?: string;
     writerModel?: Partial<WriterModel>;
+    sourceMaterial?: string;
+    analyze?: boolean;
+    promptFiles?: PromptFile[];
     loreEntries?: Array<Omit<LoreEntry, "id"> & { id?: string }>;
     openingIntent?: string;
   }): { book: Book; openingJob: Job | null } {
@@ -133,7 +141,10 @@ export class Treebook {
     if (!Object.values(sections).some((v) => v?.trim()) && input.setting?.trim()) {
       sections.world = input.setting;
     }
-    if (!Object.values(sections).some((v) => v?.trim())) fail("setting is required");
+    if (!Object.values(sections).some((v) => v?.trim()) && !input.sourceMaterial?.trim())
+      fail("setting or sourceMaterial is required");
+    if (!Object.values(sections).some((v) => v?.trim()) && input.sourceMaterial?.trim() && !input.analyze)
+      sections.world = input.sourceMaterial;
     const book: Book = {
       id: newId("book"),
       title: input.title.trim(),
@@ -143,6 +154,10 @@ export class Treebook {
       rules: { must: [], never: [], ...(input.rules ?? {}) },
       authorNote: input.authorNote ?? "",
       writerModel: { provider: "", model: "", reasoningEffort: "", ...(input.writerModel ?? {}) },
+      sourceMaterial: input.sourceMaterial ?? "",
+      analysisStatus: input.analyze ? "pending" : "none",
+      analysisSummary: "",
+      promptFiles: input.promptFiles ?? [],
       loreEntries: (input.loreEntries ?? []).map((e) => ({ ...e, id: e.id ?? newId("lore") })),
       settingVersion: 1,
       currentNodeId: null,
@@ -192,6 +207,7 @@ export class Treebook {
       rules?: Partial<BookRules>;
       authorNote?: string;
       writerModel?: Partial<WriterModel>;
+      promptFiles?: PromptFile[];
     },
   ): Book {
     const s = this.store.load();
@@ -207,6 +223,7 @@ export class Treebook {
     if (input.rules) book.rules = { ...book.rules, ...input.rules };
     if (input.authorNote !== undefined) book.authorNote = input.authorNote;
     if (input.writerModel) book.writerModel = { ...book.writerModel, ...input.writerModel };
+    if (input.promptFiles) book.promptFiles = input.promptFiles;
     book.updatedAt = now();
     this.store.saveBook(book);
     this.store.emitChange();
@@ -372,6 +389,8 @@ export class Treebook {
       styleProfile: book.styleProfile,
       rules: book.rules,
       authorNote: book.authorNote,
+      promptFiles: book.promptFiles,
+      sourceMaterial: book.sourceMaterial,
       settingVersion: book.settingVersion,
     };
   }
@@ -449,6 +468,8 @@ export class Treebook {
     planId?: string | null;
     depthRemaining?: number;
     modifier?: string;
+    guidance?: string;
+    resumeSessionId?: string | null;
     forceNew?: boolean;
   }): { job: Job; node: StoryNode; deduped: boolean } {
     if (!input.intent?.trim()) fail("intent is required");
@@ -504,6 +525,7 @@ export class Treebook {
       canon: input.type === "side" ? "side" : "if",
       favorite: false,
       edited: false,
+      sessionId: null,
       jobId: null,
       depth: parent ? parent.depth + 1 : 0,
       createdAt: now(),
@@ -516,6 +538,8 @@ export class Treebook {
       parentNodeId: input.parentNodeId,
       intent: input.intent.trim(),
       modifier,
+      guidance: input.guidance?.trim() ?? "",
+      resumeSessionId: input.resumeSessionId ?? null,
       type: input.type ?? "main",
       trigger: input.trigger,
       priority: input.priority ?? PRIORITY[input.trigger],
@@ -979,7 +1003,11 @@ export class Treebook {
   }
 
   /** Regenerate a node as a new sibling version with the same intent. */
-  regenerateNode(nodeId: string, modifier = ""): { job: Job; node: StoryNode; deduped: boolean } {
+  regenerateNode(
+    nodeId: string,
+    modifier = "",
+    guidance = "",
+  ): { job: Job; node: StoryNode; deduped: boolean } {
     const s = this.store.load();
     const node = s.nodes.find((n) => n.id === nodeId) ?? fail(`node not found: ${nodeId}`);
     return this.createJob({
@@ -988,10 +1016,35 @@ export class Treebook {
       intent: node.intent,
       type: node.type,
       trigger: "click",
-      modifier: modifier || "重写一版",
+      modifier: modifier || (guidance.trim() ? "按意见改写" : "重写一版"),
+      guidance,
+      // Guided rewrites resume the session that wrote the original, so the
+      // harness keeps its prior conversation context.
+      resumeSessionId: guidance.trim() ? node.sessionId : null,
       forceNew: true,
     });
   }
+
+  setNodeSession(nodeId: string, sessionId: string): void {
+    const s = this.store.load();
+    const node = s.nodes.find((n) => n.id === nodeId);
+    if (!node || node.sessionId === sessionId) return;
+    node.sessionId = sessionId;
+    node.updatedAt = now();
+    this.store.saveNode(node);
+  }
+
+  setAnalysis(bookId: string, status: string, summary = ""): Book {
+    const s = this.store.load();
+    const book = normalizeBook(s.books.find((b) => b.id === bookId) ?? fail(`book not found: ${bookId}`));
+    book.analysisStatus = status;
+    if (summary) book.analysisSummary = summary;
+    book.updatedAt = now();
+    this.store.saveBook(book);
+    this.store.emitChange();
+    return book;
+  }
+
 
   // ---------- canon, recap, export ----------
 

@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { Treebook } from "./core.js";
 import { buildMcpServer } from "./mcp.js";
 import { modelCatalog } from "./models.js";
+import { listSkills } from "./skills.js";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
@@ -107,6 +108,9 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
       if (req.method === "POST" && releaseMatch) {
         return sendJson(res, 200, { released: core.releaseWorkerJobs(decodeURIComponent(releaseMatch[1])) });
       }
+      if (req.method === "GET" && route === "/api/skills") {
+        return sendJson(res, 200, listSkills());
+      }
       if (req.method === "GET" && route === "/api/models") {
         return sendJson(res, 200, modelCatalog());
       }
@@ -133,6 +137,9 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
         if (req.method === "GET" && rest === "/tree") return sendJson(res, 200, core.getTree(bookId));
         if (req.method === "POST" && rest === "/setting") {
           return sendJson(res, 200, core.updateSetting(bookId, str(body.setting) ?? ""));
+        }
+        if (req.method === "POST" && rest === "/analysis") {
+          return sendJson(res, 200, core.setAnalysis(bookId, str(body.status) ?? "none", str(body.summary) ?? ""));
         }
         if (req.method === "POST" && rest === "/settings") {
           return sendJson(res, 200, core.updateBookSettings(bookId, body as never));
@@ -200,6 +207,10 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
         if (req.method === "POST" && rest === "/edit") {
           return sendJson(res, 200, core.editNode(nodeId, body as never));
         }
+        if (req.method === "POST" && rest === "/session") {
+          core.setNodeSession(nodeId, str(body.sessionId) ?? "");
+          return sendJson(res, 200, { ok: true });
+        }
         if (req.method === "POST" && rest === "/favorite") {
           return sendJson(res, 200, core.toggleFavorite(nodeId));
         }
@@ -207,7 +218,7 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
           return sendJson(res, 200, core.deleteSubtree(nodeId));
         }
         if (req.method === "POST" && rest === "/regenerate") {
-          return sendJson(res, 201, core.regenerateNode(nodeId, str(body.modifier) ?? ""));
+          return sendJson(res, 201, core.regenerateNode(nodeId, str(body.modifier) ?? "", str(body.guidance) ?? ""));
         }
         if (req.method === "POST" && rest === "/canon") {
           return sendJson(res, 200, core.markCanon(nodeId, (str(body.canon) as never) ?? "if"));

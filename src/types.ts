@@ -50,6 +50,14 @@ export interface WriterModel {
   reasoningEffort: string;
 }
 
+/** External prompt file / harness skill this book always carries.
+ *  Content stays outside the scaffold; the worker instructs every
+ *  session for this book to load it before writing. */
+export interface PromptFile {
+  name: string;
+  path: string;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -61,6 +69,12 @@ export interface Book {
   /** Short, strong, immediate steering note (author's note). */
   authorNote: string;
   writerModel: WriterModel;
+  /** Raw material the user supplied at creation (worldview, fragments). */
+  sourceMaterial: string;
+  /** Agent analysis of sourceMaterial: none | pending | running | done | failed */
+  analysisStatus: string;
+  analysisSummary: string;
+  promptFiles: PromptFile[];
   loreEntries: LoreEntry[];
   settingVersion: number;
   currentNodeId: string | null;
@@ -88,6 +102,8 @@ export interface StoryNode {
   canon: CanonStatus;
   favorite: boolean;
   edited: boolean;
+  /** Harness session that generated this node (for guided rewrites). */
+  sessionId: string | null;
   jobId: string | null;
   depth: number;
   createdAt: string;
@@ -103,6 +119,10 @@ export interface Job {
   intent: string;
   /** Optional generation modifier chip, e.g. 细写 / 快进 / 换视角. Part of the dedupe key. */
   modifier: string;
+  /** User guidance for a rewrite; empty for ordinary generation. */
+  guidance: string;
+  /** Harness session to resume (guided rewrite reuses prior conversation). */
+  resumeSessionId: string | null;
   type: NodeType;
   trigger: Trigger;
   priority: number;

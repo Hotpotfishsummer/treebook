@@ -55,6 +55,13 @@ process.env.TREEBOOK_WORKSPACE_ROOT === ""
 : process.env.TREEBOOK_WORKSPACE_ROOT || join(homedir(), "dsh-workspace", "projects", "treebook");
 const DSH_HOME = process.env.DSH_HOME || join(homedir(), "dsh", "dsh-home");
 
+const promptFilesNote = (book) =>
+(book.promptFiles || []).length
+? `本书携带提示词文件/技能：${book.promptFiles.map((f) => `${f.name}（${f.path}）`).join("、")}。` +
+`开始写作前必须先完整读取并遵循这些文件，本书的每一个会话都必须携带它们生成；` +
+`如果技能要求先加载技能，照做。`
+: "";
+
 const promptFor = (book) =>
 `《${book.title}》\n` +
 `你是树书（treebook）的写作 worker。循环执行：调用 mcp__treebook__task_next` +
@@ -63,7 +70,33 @@ const promptFor = (book) =>
 `（设定/文风/规则/作者注/词条/前情/状态）和 intent 写正文，然后调用 ` +
 `mcp__treebook__node_commit 交稿，字段齐全：title、body、summary、` +
 `stateAfter（完整状态快照）、hooks（3 个走向）、loreUpdates。交稿后继续领下一个。` +
-`不要做与树书无关的任何事。草稿可写进当前目录 notes/，不要改 AGENTS.md。`;
+`不要做与树书无关的任何事。草稿可写进当前目录 notes/，不要改 AGENTS.md。` +
+promptFilesNote(book);
+
+const analysisPromptFor = (book) =>
+`《${book.title}》设定分析\n` +
+`你是树书（treebook）的设定分析 worker。先调用 mcp__treebook__book_get（bookId=${book.id}）` +
+`读取用户提供的原始素材 sourceMaterial（可能只有世界观、残缺章节或片段）。` +
+`你的任务是分析并补全完善这本书的设定，而不是写正文章节：` +
+`1) 用 mcp__treebook__book_settings_update 填好 settingSections 六个分节` +
+`（synopsis 梗概 / world 世界 / characters 人物 / places 地点 / style 文风 / outline 大纲），` +
+`保留素材里已有的事实与语气，缺口处合理补全并保持自洽；` +
+`2) 同时填 styleProfile（genre/pov/tense/tone/pace/dialogue/chapterLength）、` +
+`rules（must/never）和 authorNote；` +
+`3) 把关键人物/地点/规则用 mcp__treebook__lore_upsert 建成词条（带触发关键词）；` +
+`4) 最后调用 mcp__treebook__analysis_complete（bookId=${book.id}，summary=一句话说明你补全了什么）。` +
+`不要调用 task_next 写章节，不要做与树书无关的事。` +
+promptFilesNote(book);
+
+const rewritePromptFor = (book) =>
+`《${book.title}》按意见改写\n` +
+`这是你之前写过的一节的改写会话，保留你对原文的全部上下文。循环执行：` +
+`调用 mcp__treebook__task_next（workerId=${WORKER_ID}，waitSeconds=0，bookId=${book.id}）领取任务；` +
+`没有任务就结束。领到的任务里 guidance 是用户对原文的修改意见：只按意见修改指出的部分，` +
+`其余满意的内容尽量保留原样（措辞、节奏、细节），不要整节推倒重写。` +
+`写完调用 mcp__treebook__node_commit 交稿（title/body/summary/stateAfter/hooks/loreUpdates 齐全），` +
+`然后继续领下一个。不要做与树书无关的任何事。` +
+promptFilesNote(book);
 
 async function getJson(path) {
 const res = await fetch(BASE + path);
@@ -85,7 +118,7 @@ const reasoningEffort = wm.reasoningEffort || process.env.TREEBOOK_MODEL_REASONI
 return model? { provider, model, reasoningEffort}: null;
 }
 
-function commandFor(book) {
+function commandFor(book, resumeSessionId = null) {
 if (process.env.TREEBOOK_HARNESS_CMD) return process.env.TREEBOOK_HARNESS_CMD;
 const m = modelFor(book);
 let patch = "";
@@ -104,7 +137,8 @@ file,
 );
 patch = ` --patch ${JSON.stringify(file)}`;
 }
-return `dsh headless${patch} --approval-policy never "$TREEBOOK_PROMPT"`;
+const resume = resumeSessionId ? ` --session-id ${resumeSessionId.replace(/^session-/, "")}` : "";
+return `dsh headless${patch}${resume} --approval-policy never "$TREEBOOK_PROMPT"`;
 }
 
 // ---- workspace layout -------------------------------------------------
@@ -134,7 +168,7 @@ join(WS_ROOT, "AGENTS.md"),
 ` mcp__treebook__node_commit 交稿。\n`,
 );
 const m = modelFor(book);
-ensureFile(
+writeFileSync(
 join(dir, "AGENTS.md"),
 `# 《${book.title}》\n\n` +
 `- treebook bookId: \`${book.id}\`\n` +
@@ -142,7 +176,11 @@ join(dir, "AGENTS.md"),
 `- 阅读器: ${BASE}/\n\n` +
 `本文件夹是这本书在 dsh 里的生成工作区。设定、文风、规则、词条、\n` +
 `作者注都在 treebook 里维护，写作时以 task_next 返回的 context 为准；\n` +
-`这里的 notes/ 可以放草稿和备忘。不要改本文件。\n`,
+`这里的 notes/ 可以放草稿和备忘。不要改本文件。\n` +
+((book.promptFiles || []).length
+? `\n## 本书携带的提示词文件/技能（每个会话必须先加载遵循）\n\n` +
+book.promptFiles.map((f) => `- ${f.name}: \`${f.path}\``).join("\n") + "\n"
+: ""),
 );
 return dir;
 }
@@ -220,12 +258,21 @@ console.error(`[worker] workspace registry update failed: ${err.message}`);
 
 // ---- run ---------------------------------------------------------------
 
-function runHarness(book) {
-return new Promise((resolve) => {
-const cmd = commandFor(book);
+async function doneNodeIds(book) {
+try {
+const tree = await getJson(`/api/books/${book.id}/tree`);
+return new Set(tree.nodes.filter((n) => n.status === "done").map((n) => n.id));
+} catch { return new Set(); }
+}
+
+function runHarness(book, opts = {}) {
+return new Promise(async (resolve) => {
+const cmd = commandFor(book, opts.resumeSessionId || null);
+const doneBefore = await doneNodeIds(book);
 const m = modelFor(book);
 const dir = ensureWorkspace(book);
 const before = dir? new Set(sessionIdsFor(dir)): new Set();
+const attachedLive = new Set();
 console.log(
 `[worker] book=${book.title} queued=${book.queuedJobs} model=${m? `${m.provider}/${m.model}`: "(harness default)"}` +
 (dir? ` cwd=${dir}`: ""),
@@ -243,7 +290,7 @@ await registerWorkspaces(book, dir, fresh);
 }, 8000) : null;
 const child = spawn("sh", ["-c", cmd], {
 cwd: dir,
-env: {...process.env, TREEBOOK_PROMPT: promptFor(book)},
+env: {...process.env, TREEBOOK_PROMPT: opts.prompt || promptFor(book)},
 stdio: "inherit",
 });
 child.on("error", (err) => {
@@ -254,10 +301,25 @@ child.on("close", async (code) => {
 clearInterval(beat);
 if (attachTimer) clearInterval(attachTimer);
 console.log(`[worker] harness exited code=${code}`);
+const fresh = dir ? sessionIdsFor(dir).filter((id) =>!before.has(id)) : [];
+const sessionId = opts.resumeSessionId || fresh[fresh.length - 1] || null;
 if (dir) {
-const fresh = sessionIdsFor(dir).filter((id) =>!before.has(id));
 if (fresh.length) console.log(`[worker] dsh session(s): ${fresh.join(", ")}`);
 await registerWorkspaces(book, dir, fresh);
+}
+// Record which session wrote each newly-done node, so guided rewrites
+// can resume that exact conversation later.
+if (sessionId) {
+const doneAfter = await doneNodeIds(book);
+for (const nodeId of doneAfter) {
+if (!doneBefore.has(nodeId)) {
+await fetch(`${BASE}/api/nodes/${nodeId}/session`, {
+method: "POST",
+headers: { "content-type": "application/json" },
+body: JSON.stringify({ sessionId }),
+}).catch(() => {});
+}
+}
 }
 try {
 const res = await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/release`, { method: "POST"});
@@ -273,10 +335,40 @@ resolve();
 async function tick() {
 await heartbeat();
 const books = await getJson("/api/books");
-const busy = books.filter((b) => b.queuedJobs > 0);
+// 1) Source-material analysis runs before any chapter generation.
+for (const book of books.filter((b) => b.analysisStatus === "pending")) {
+await fetch(`${BASE}/api/books/${book.id}/analysis`, {
+method: "POST", headers: { "content-type": "application/json" },
+body: JSON.stringify({ status: "running" }),
+}).catch(() => {});
+console.log(`[worker] analyzing source material for ${book.title}`);
+await runHarness(book, { prompt: analysisPromptFor(book) });
+const after = await getJson("/api/books").catch(() => []);
+const now = after.find((b) => b.id === book.id);
+if (now && now.analysisStatus === "running") {
+await fetch(`${BASE}/api/books/${book.id}/analysis`, {
+method: "POST", headers: { "content-type": "application/json" },
+body: JSON.stringify({ status: "pending" }),
+}).catch(() => {});
+console.log("[worker] analysis did not complete; will retry after cooldown");
+await new Promise((r) => setTimeout(r, 60000));
+}
+}
+// 2) Chapter generation (held while a book's analysis is pending/running).
+const fresh = await getJson("/api/books").catch(() => books);
+const busy = fresh.filter((b) => b.queuedJobs > 0 && !["pending", "running"].includes(b.analysisStatus));
 for (const book of busy) {
 const started = Date.now();
-await runHarness(book);
+// Guided rewrite: resume the original session if a queued job asks for it.
+let resumeSessionId = null;
+try {
+const tree = await getJson(`/api/books/${book.id}/tree`);
+const job = tree.jobs.find((j) => j.status === "queued" && j.resumeSessionId);
+if (job) resumeSessionId = job.resumeSessionId;
+} catch {}
+await runHarness(book, resumeSessionId
+? { resumeSessionId, prompt: rewritePromptFor(book) }
+: {});
 if (Date.now() - started < 30000) {
 const after = await getJson("/api/books").catch(() => []);
 if (after.some((b) => b.id === book.id && b.queuedJobs > 0)) {

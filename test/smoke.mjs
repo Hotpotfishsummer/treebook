@@ -158,6 +158,25 @@ try {
   });
   assert.equal(wm.writerModel.model, "group/deepseek-v4.1-flash-never-stuck");
 
+  // analysis book + prompt files + guided rewrite resuming the session
+  const ab = await api("/api/books", {
+    title: "残缺素材书", sourceMaterial: "只有世界观：潮汐决定记忆。", analyze: true,
+    writerModel: { provider: "magpie", model: "x/y", reasoningEffort: "high" },
+    promptFiles: [{ name: "genre-skill", path: "/tmp/skills/genre/SKILL.md" }],
+    openingIntent: "开篇",
+  });
+  assert.equal(ab.book.analysisStatus, "pending");
+  assert.equal(ab.book.writerModel.model, "x/y");
+  assert.equal(ab.book.promptFiles[0].name, "genre-skill");
+  const doneAnalysis = await api(`/api/books/${ab.book.id}/analysis`, { status: "done", summary: "补全了人物" });
+  assert.equal(doneAnalysis.analysisStatus, "done");
+  await api(`/api/nodes/${root.id}/session`, { sessionId: "session-abc" });
+  const guided = await api(`/api/nodes/${root.id}/regenerate`, { guidance: "第二段太拖沓，压缩" });
+  assert.equal(guided.job.guidance, "第二段太拖沓，压缩");
+  assert.equal(guided.job.resumeSessionId, "session-abc");
+  const skills = await api("/api/skills");
+  assert.ok(Array.isArray(skills.skills));
+
   console.log("SMOKE OK");
 } finally {
   server.kill();
