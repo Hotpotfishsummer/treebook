@@ -103,6 +103,12 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
       const str = (v: unknown) => (typeof v === "string" ? v : undefined);
       const num = (v: unknown) => (typeof v === "number" ? v : undefined);
 
+      if (req.method === "GET" && route === "/api/settings") {
+        return sendJson(res, 200, core.getSettings());
+      }
+      if (req.method === "POST" && route === "/api/settings") {
+        return sendJson(res, 200, core.setConcurrency(Number(body.concurrency) || 3));
+      }
       if (req.method === "GET" && route === "/api/status") {
         return sendJson(res, 200, core.queueSummary());
       }

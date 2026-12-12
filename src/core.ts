@@ -614,10 +614,22 @@ export class Treebook {
     const s = this.store.load();
     this.heartbeat(s, workerId, null);
     const nowMs = Date.now();
+    // Dependency rule for parallel generation: a job is claimable only when
+    // its parent node is done (its context depends on the parent's state),
+    // and two guided rewrites resuming the same harness session never run
+    // at once. Independent branches claim in parallel freely.
+    const doneIds = new Set(s.nodes.filter((n) => n.status === "done").map((n) => n.id));
+    const busyResumeSessions = new Set(
+      s.jobs
+        .filter((j) => j.status === "claimed" && j.resumeSessionId && j.leaseUntil && new Date(j.leaseUntil).getTime() >= nowMs)
+        .map((j) => j.resumeSessionId),
+    );
     const candidates = s.jobs
       .filter(
         (j) =>
           (!bookId || j.bookId === bookId) &&
+          (j.parentNodeId === null || doneIds.has(j.parentNodeId)) &&
+          !(j.resumeSessionId && busyResumeSessions.has(j.resumeSessionId)) &&
           (j.status === "queued" ||
             (j.status === "claimed" && j.leaseUntil !== null && new Date(j.leaseUntil).getTime() < nowMs)),
       )
@@ -1124,6 +1136,16 @@ export class Treebook {
     }
     if (released) this.store.emitChange();
     return released;
+  }
+
+  getSettings(): { concurrency: number } {
+    return this.store.loadSettings();
+  }
+
+  setConcurrency(concurrency: number): { concurrency: number } {
+    this.store.saveSettings({ concurrency });
+    this.store.emitChange();
+    return this.store.loadSettings();
   }
 
   queueSummary(): { queued: number; claimed: number; workers: ReturnType<Treebook["workerStatus"]> } {

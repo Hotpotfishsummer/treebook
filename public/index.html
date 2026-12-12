@@ -66,6 +66,7 @@
   <span class="status" id="queueStatus"></span>
   <label><input type="checkbox" id="prefetchToggle" checked style="width:auto"> 阅读时自动预生成</label>
   <label>深度 <select id="prefetchDepth" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option></select></label>
+  <label title="同时生成的会话数；有依赖关系（父节未写完）的任务不会并发">并发 <select id="concurrencySel" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></label>
   <span style="flex:1"></span>
   <button id="fontMinus">A-</button><button id="fontPlus">A+</button>
   <select id="themeSel" style="width:auto;margin:0"><option value="dark">深色</option><option value="sepia">护眼</option><option value="light">浅色</option></select>
@@ -522,6 +523,11 @@ $("reanalyze").onclick = async () => {
   if (!bookId) return;
   await api(`/api/books/${bookId}/analysis`, { status: "pending" });
   refreshAll();
+};
+api("/api/settings").then(st => { $("concurrencySel").value = String(st.concurrency || 3); }).catch(() => {});
+$("concurrencySel").onchange = async () => {
+  const st = await api("/api/settings", { concurrency: Number($("concurrencySel").value) });
+  $("concurrencySel").value = String(st.concurrency);
 };
 loadModelCatalog().then(renderNewModel);
 loadSkills();

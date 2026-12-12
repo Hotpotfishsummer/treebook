@@ -358,57 +358,104 @@ const { released} = await res.json();
 if (released) console.log(`[worker] released ${released} stranded claimed job(s)`);
 } catch {}
 await heartbeat();
+if (opts.onExit) await opts.onExit().catch(() => {});
 resolve();
 });
 });
 }
 
+// Parallel generation: up to `concurrency` harness sessions at once
+// (reader header setting, default 3). Dependency safety lives in the
+// scaffold's claim: a job whose parent node is not done yet is never
+// handed out, and guided rewrites resuming the same session never overlap,
+// so parallel sessions only ever write independent branches.
+const running = new Map(); // key -> { bookId, started }
+const cooldownUntil = new Map(); // bookId -> timestamp
+let spawnSeq = 0;
+
+async function eligibleCount(book) {
+try {
+const tree = await getJson(`/api/books/${book.id}/tree`);
+const done = new Set(tree.nodes.filter((n) => n.status === "done").map((n) => n.id));
+return tree.jobs.filter((j) =>
+j.status === "queued" && (j.parentNodeId === null || done.has(j.parentNodeId))).length;
+} catch { return book.queuedJobs; }
+}
+
+function launch(book, opts, kind) {
+const key = `${book.id}:${kind}:${spawnSeq++}`;
+const started = Date.now();
+running.set(key, { bookId: book.id, started });
+runHarness(book, opts)
+.catch((err) => console.error(`[worker] ${err.message}`))
+.finally(async () => {
+running.delete(key);
+if (Date.now() - started < 30000) {
+const after = await getJson("/api/books").catch(() => []);
+const b = after.find((x) => x.id === book.id);
+if (b && (b.queuedJobs > 0 || b.analysisStatus === "pending")) {
+cooldownUntil.set(book.id, Date.now() + 60000);
+console.log(`[worker] ${book.title} exited fast with work remaining; cooling down 60s`);
+}
+}
+});
+}
+
 async function tick() {
 await heartbeat();
+const settings = await getJson("/api/settings").catch(() => ({ concurrency: 3 }));
+const concurrency = Math.min(8, Math.max(1, Number(settings.concurrency) || 3));
 const books = await getJson("/api/books");
-// 1) Source-material analysis runs before any chapter generation.
+const now = Date.now();
+
+// 1) Source-material analysis (one session per book, counts toward the cap).
 for (const book of books.filter((b) => b.analysisStatus === "pending")) {
+if (running.size >= concurrency) break;
+if ([...running.values()].some((r) => r.bookId === book.id)) continue;
+if ((cooldownUntil.get(book.id) || 0) > now) continue;
 await fetch(`${BASE}/api/books/${book.id}/analysis`, {
 method: "POST", headers: { "content-type": "application/json" },
 body: JSON.stringify({ status: "running" }),
 }).catch(() => {});
 console.log(`[worker] analyzing source material for ${book.title}`);
-await runHarness(book, { prompt: analysisPromptFor(book) });
+launch(book, { prompt: analysisPromptFor(book), onExit: async () => {
 const after = await getJson("/api/books").catch(() => []);
-const now = after.find((b) => b.id === book.id);
-if (now && now.analysisStatus === "running") {
+const b = after.find((x) => x.id === book.id);
+if (b && b.analysisStatus === "running") {
 await fetch(`${BASE}/api/books/${book.id}/analysis`, {
 method: "POST", headers: { "content-type": "application/json" },
 body: JSON.stringify({ status: "pending" }),
 }).catch(() => {});
 console.log("[worker] analysis did not complete; will retry after cooldown");
-await new Promise((r) => setTimeout(r, 60000));
 }
+} }, "analysis");
 }
-// 2) Chapter generation (held while a book's analysis is pending/running).
-const fresh = await getJson("/api/books").catch(() => books);
-const busy = fresh.filter((b) => b.queuedJobs > 0 && !["pending", "running"].includes(b.analysisStatus));
-for (const book of busy) {
-const started = Date.now();
-// Guided rewrite: resume the original session if a queued job asks for it.
+
+// 2) Chapter generation, parallel across independent branches/books.
+for (const book of books) {
+if (running.size >= concurrency) break;
+if (!book.queuedJobs || ["pending", "running"].includes(book.analysisStatus)) continue;
+if ((cooldownUntil.get(book.id) || 0) > now) continue;
+const runningForBook = [...running.values()].filter((r) => r.bookId === book.id).length;
+const eligible = await eligibleCount(book);
+let slots = Math.min(concurrency - running.size, eligible - runningForBook);
+while (slots-- > 0) {
 let resumeSessionId = null;
 try {
 const tree = await getJson(`/api/books/${book.id}/tree`);
 const job = tree.jobs.find((j) => j.status === "queued" && j.resumeSessionId);
-if (job) resumeSessionId = job.resumeSessionId;
+if (job && ![...running.values()].some((r) => r.resumeSessionId === job.resumeSessionId)) {
+resumeSessionId = job.resumeSessionId;
+}
 } catch {}
-await runHarness(book, resumeSessionId
+launch(book, resumeSessionId
 ? { resumeSessionId, prompt: rewritePromptFor(book) }
-: {});
-if (Date.now() - started < 30000) {
-const after = await getJson("/api/books").catch(() => []);
-if (after.some((b) => b.id === book.id && b.queuedJobs > 0)) {
-console.log("[worker] harness exited fast with queue remaining; cooling down 60s");
-await new Promise((r) => setTimeout(r, 60000));
+: {}, "write");
+const entry = [...running.values()].pop();
+if (entry) entry.resumeSessionId = resumeSessionId;
 }
 }
-}
-return busy.length;
+return running.size;
 }
 
 for (;;) {
@@ -417,6 +464,9 @@ await tick();
 } catch (err) {
 console.error(`[worker] ${err.message}`);
 }
-if (ONCE) break;
+if (ONCE) {
+while (running.size) await new Promise((r) => setTimeout(r, 1000));
+break;
+}
 await new Promise((r) => setTimeout(r, POLL_MS));
 }

@@ -112,6 +112,22 @@ export class Store {
     fs.rmSync(path.join(this.bookDir(bookId), "jobs", `${jobId}.json`), { force: true });
   }
 
+  loadSettings(): { concurrency: number } {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(this.dataDir, "settings.json"), "utf8"));
+      return { concurrency: Math.min(8, Math.max(1, Number(raw.concurrency) || 3)) };
+    } catch {
+      return { concurrency: 3 };
+    }
+  }
+
+  saveSettings(settings: { concurrency: number }): void {
+    fs.writeFileSync(
+      path.join(this.dataDir, "settings.json"),
+      JSON.stringify({ concurrency: Math.min(8, Math.max(1, settings.concurrency)) }, null, 2),
+    );
+  }
+
   saveWorkers(bookId: string, workers: WorkerInfo[]): void {
     this.writeJson(path.join(this.bookDir(bookId), "workers.json"), workers);
   }

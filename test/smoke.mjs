@@ -29,9 +29,9 @@ async function api(route, body) {
   return data;
 }
 
-function runMock(maxJobs) {
+function runMock(maxJobs, bookId = "") {
   return new Promise((resolve, reject) => {
-    const child = spawn("node", ["examples/mock-harness.mjs", base, "smoke-worker", String(maxJobs)], {
+    const child = spawn("node", ["examples/mock-harness.mjs", base, "smoke-worker", String(maxJobs), bookId], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -176,6 +176,21 @@ try {
   assert.equal(guided.job.resumeSessionId, "session-abc");
   const skills = await api("/api/skills");
   assert.ok(Array.isArray(skills.skills));
+
+  // concurrency setting + dependency-aware claim
+  const set1 = await api("/api/settings", { concurrency: 3 });
+  assert.equal(set1.concurrency, 3);
+  const depBook = await api("/api/books", { title: "依赖书", setting: "s", openingIntent: "开篇" });
+  const depTree = await api(`/api/books/${depBook.book.id}/tree`);
+  const stub = depTree.nodes[0];
+  await api(`/api/books/${depBook.book.id}/jobs`, { parentNodeId: stub.id, intent: "子节", trigger: "click" });
+  // child job must not be claimable before parent is done: mock writes 1 (the parent)
+  console.log(await runMock(1, depBook.book.id));
+  const depTree2 = await api(`/api/books/${depBook.book.id}/tree`);
+  assert.equal(depTree2.nodes.filter((n) => n.status === "done").length, 1);
+  console.log(await runMock(1, depBook.book.id));
+  const depTree3 = await api(`/api/books/${depBook.book.id}/tree`);
+  assert.equal(depTree3.nodes.filter((n) => n.status === "done").length, 2);
 
   console.log("SMOKE OK");
 } finally {

@@ -11,6 +11,7 @@
 const base = process.argv[2] ?? "http://127.0.0.1:8787";
 const workerId = process.argv[3] ?? "mock-harness";
 const maxJobs = Number(process.argv[4] ?? Infinity);
+const onlyBookId = process.argv[5] || undefined;
 
 let rpcId = 0;
 async function mcp(method, params) {
@@ -77,7 +78,7 @@ await mcp("initialize", {
 
 let done = 0;
 while (done < maxJobs) {
-  const claimed = await callTool("task_next", { workerId, waitSeconds: 10 });
+  const claimed = await callTool("task_next", { workerId, waitSeconds: 10, bookId: onlyBookId });
   if (!claimed.job) {
     console.log("[mock] queue empty, exiting");
     break;
