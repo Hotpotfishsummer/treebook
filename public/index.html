@@ -404,13 +404,16 @@ async function refreshBooks() {
 
 async function refreshTree() {
   if (!bookId) { tree = null; $("tree").innerHTML = ""; return; }
-  const prevDone = tree ? new Set(tree.nodes.filter(n => n.status === "done").map(n => n.id)) : null;
   tree = await api(`/api/books/${bookId}/tree`);
+  // Toast only for nodes that transitioned to done in this book since we
+  // last saw it; first sight of a book (incl. switching) never toasts.
+  const prevDone = doneSeenByBook.get(bookId);
   if (prevDone) {
     for (const n of tree.nodes) {
       if (n.status === "done" && !prevDone.has(n.id) && n.id !== nodeId) showToast(n);
     }
   }
+  doneSeenByBook.set(bookId, new Set(tree.nodes.filter(n => n.status === "done").map(n => n.id)));
   $("currentBookTitle").textContent = `《${tree.book.title}》`;
   if (!nodeId || !tree.nodes.some(n => n.id === nodeId))
     nodeId = tree.book.currentNodeId || tree.nodes.find(n => n.status === "done")?.id || tree.nodes[0]?.id || null;
@@ -517,6 +520,7 @@ function renderTreeGraph() {
 setTreeView(treeView);
 $("favOnly").onchange = renderTreeList;
 
+const doneSeenByBook = new Map();
 function showToast(n) {
   const el = document.createElement("div");
   el.className = "toast";
