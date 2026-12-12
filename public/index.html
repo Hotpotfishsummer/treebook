@@ -146,11 +146,11 @@
       <div class="row"><span><label>节奏</label><input data-style="pace" placeholder="中速"></span>
       <span><label>对白</label><input data-style="dialogue" placeholder="适中"></span></div>
       <label>单节长度</label><input data-style="chapterLength" placeholder="1200-2000字">
-      <h2>写作模型（留空 = harness 默认）</h2>
-      <div class="row"><span><label>Provider</label><input id="writerProvider" placeholder="magpie"></span>
-      <span><label>推理强度</label><input id="writerReasoning" placeholder="high"></span></div>
-      <label>Model</label><input id="writerModel" placeholder="group/deepseek-v4.1-flash-never-stuck">
-      <div class="small">worker 拉起 harness 时按此选择模型（每本书独立）。</div>
+      <h2>写作模型（与 DSH / magpie 同步）</h2>
+      <label>Provider</label><select id="writerProvider"></select>
+      <label>Model</label><select id="writerModel"></select>
+      <label>推理强度</label><select id="writerReasoning"></select>
+      <div class="small" id="modelCatalogNote">模型列表来自 DSH 的 magpie 目录，每本书独立保存；选「harness 默认」则跟随 DSH 默认模型。</div>
       <h2>规则</h2>
       <label>必须（每行一条）</label><textarea id="rulesMust"></textarea>
       <label>禁止（每行一条）</label><textarea id="rulesNever"></textarea>
@@ -383,15 +383,51 @@ async function openNode(id) {
   refreshAll();
 }
 
+let modelCatalog = null;
+async function loadModelCatalog() {
+  try { modelCatalog = await api("/api/models"); } catch { modelCatalog = { providers: [] }; }
+  if (tree) renderWriterModel(tree.book.writerModel || {});
+}
+function fillSelect(el, options, value) {
+  el.innerHTML = options.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("");
+  if (value && !options.some(o => o.value === value)) {
+    el.innerHTML += `<option value="${esc(value)}">${esc(value)}（当前值，不在目录中）</option>`;
+  }
+  el.value = value || "";
+}
+function renderWriterModel(wm) {
+  const providers = modelCatalog?.providers || [];
+  fillSelect($("writerProvider"),
+    [{ value: "", label: "harness 默认" }, ...providers.map(p => ({ value: p.id, label: `${p.displayName}（${p.id}）` }))],
+    wm.provider || "");
+  renderWriterModels(wm);
+  if (!providers.length) $("modelCatalogNote").textContent = "未同步到 DSH 模型目录（服务端未配置 TREEBOOK_MODEL_CATALOG），只能选 harness 默认或保留当前值。";
+}
+function renderWriterModels(wm) {
+  const provider = (modelCatalog?.providers || []).find(p => p.id === $("writerProvider").value);
+  fillSelect($("writerModel"),
+    [{ value: "", label: "（默认）" }, ...(provider?.models || []).map(m => ({ value: m.id, label: m.name }))],
+    wm.model || "");
+  renderWriterReasoning(wm);
+}
+function renderWriterReasoning(wm) {
+  const provider = (modelCatalog?.providers || []).find(p => p.id === $("writerProvider").value);
+  const model = provider?.models.find(m => m.id === $("writerModel").value);
+  fillSelect($("writerReasoning"),
+    [{ value: "", label: "（默认）" }, ...(model?.reasoningEfforts || []).map(r => ({ value: r, label: r }))],
+    wm.reasoningEffort || "");
+}
+$("writerProvider").onchange = () => renderWriterModels({});
+$("writerModel").onchange = () => renderWriterReasoning({});
+loadModelCatalog();
+
 function renderSettings() {
   if (!tree || document.activeElement?.closest?.("#tab-setting")) return;
   const b = tree.book;
   $("authorNote").value = b.authorNote || "";
   document.querySelectorAll("[data-section]").forEach(el => el.value = b.settingSections?.[el.dataset.section] || "");
   document.querySelectorAll("[data-style]").forEach(el => el.value = b.styleProfile?.[el.dataset.style] || "");
-  $("writerProvider").value = b.writerModel?.provider || "";
-  $("writerModel").value = b.writerModel?.model || "";
-  $("writerReasoning").value = b.writerModel?.reasoningEffort || "";
+  renderWriterModel(b.writerModel || {});
   $("rulesMust").value = (b.rules?.must || []).join("\n");
   $("rulesNever").value = (b.rules?.never || []).join("\n");
 }

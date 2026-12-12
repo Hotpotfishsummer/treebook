@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import type { Treebook } from "./core.js";
 import { buildMcpServer } from "./mcp.js";
+import { modelCatalog } from "./models.js";
 
 const publicDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "public");
 
@@ -105,6 +106,9 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
       const releaseMatch = route.match(/^\/api\/workers\/([^/]+)\/release$/);
       if (req.method === "POST" && releaseMatch) {
         return sendJson(res, 200, { released: core.releaseWorkerJobs(decodeURIComponent(releaseMatch[1])) });
+      }
+      if (req.method === "GET" && route === "/api/models") {
+        return sendJson(res, 200, modelCatalog());
       }
       if (req.method === "GET" && route === "/api/books") {
         return sendJson(res, 200, core.listBooks());

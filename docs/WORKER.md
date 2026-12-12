@@ -74,3 +74,8 @@ worker 还会把大工作区和书文件夹注册进 dsh 的 workspace registry 
 新会话 id，所以在 dsh 侧栏能按书看到每次生成的完整过程，也能点进会话
 继续追问或调整。设定真源仍在 treebook 阅读器，工作区里的 AGENTS.md
 只是约定说明。`TREEBOOK_WORKSPACE_ROOT=""` 可关闭整套工作区逻辑。
+
+模型下拉与 DSH 同步：服务端设 `TREEBOOK_MODEL_CATALOG` 指向 dsh 的
+`settings.yaml`（magpie 维护的那份），阅读器设定页的 provider / model /
+推理强度就变成与 DSH 一致的下拉选择，目录每次请求重读，magpie 侧增删
+模型无需重启树书。只提取 provider/model 名称与推理档位，不读任何 key。
