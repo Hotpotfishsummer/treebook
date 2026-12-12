@@ -192,7 +192,8 @@ function sessionIdsFor(dir) {
 const encoded = "-" + [...(dir + "/")].map((c) => (c === "/" ? "-" : /[A-Za-z0-9_-]/.test(c) ? c : "~" + c.codePointAt(0).toString(16).toUpperCase())).join("") + "-";
 const base = join(DSH_HOME, "sessions", encoded);
 if (!existsSync(base)) return [];
-return readdirSync(base).filter((n) => n.startsWith("session-"));
+// Headless sessions are session-<uuid>; web-host-created ones are bare <uuid>.
+return readdirSync(base).filter((n) => n.startsWith("session-") || /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(n));
 }
 
 // Register workspaces + attach sessions in dsh's registry so they appear in
@@ -386,6 +387,7 @@ provider: m?.provider || "",
 model: m?.model || "",
 reasoningEffort: m?.reasoningEffort || "",
 resumeSessionId: opts.resumeSessionId || "",
+sessionTitle: opts.sessionTitle || `《${book.title}》写作任务`,
 }),
 });
 const data = await res.json().catch(() => ({}));
@@ -462,7 +464,7 @@ method: "POST", headers: { "content-type": "application/json" },
 body: JSON.stringify({ status: "running" }),
 }).catch(() => {});
 console.log(`[worker] analyzing source material for ${book.title}`);
-launch(book, { prompt: analysisPromptFor(book), onExit: async () => {
+launch(book, { prompt: analysisPromptFor(book), sessionTitle: `分析《${book.title}》设定`, onExit: async () => {
 const after = await getJson("/api/books").catch(() => []);
 const b = after.find((x) => x.id === book.id);
 if (b && b.analysisStatus === "running") {

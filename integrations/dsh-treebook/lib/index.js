@@ -19,7 +19,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readFileSync } from "node:fs";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 
-export const inject = ["webServer", "workspaceRegistry", "agents"];
+export const inject = ["webServer", "workspaceRegistry", "agents", "sessionTitle"];
 
 const PLUGIN = "dsh-treebook";
 const ALLOWED_BASE = resolve(process.env.TREEBOOK_DSH_BASE || "/home/hotpotfish/dsh-workspace/projects/treebook");
@@ -178,6 +178,11 @@ export function apply(ctx, _config) {
             if (body.title && workspace.title !== body.title) await workspace.setTitle(String(body.title));
             await workspace.attachSession(sessionId);
           } catch {}
+          // Name the session explicitly: our prompt arrives as a
+          // system-notice, which the auto-titler ignores (shows 未命名).
+          if (body.sessionTitle) {
+            try { ctx.sessionTitle.rename(agent.session, String(body.sessionTitle)); } catch {}
+          }
           const runId = randomUUID();
           const run = { runId, sessionId, status: "running", error: "" };
           runs.set(runId, run);
