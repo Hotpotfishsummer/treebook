@@ -95,10 +95,10 @@ writeFileSync(
 file,
 [
 "- id: agent-default-model",
-" config:",
-...(m.provider? [` provider: ${JSON.stringify(m.provider)}`]: []),
-` model: ${JSON.stringify(m.model)}`,
-...(m.reasoningEffort? [` reasoningEffort: ${JSON.stringify(m.reasoningEffort)}`]: []),
+"  config:",
+...(m.provider? [`    provider: ${JSON.stringify(m.provider)}`]: []),
+`    model: ${JSON.stringify(m.model)}`,
+...(m.reasoningEffort? [`    reasoningEffort: ${JSON.stringify(m.reasoningEffort)}`]: []),
 "",
 ].join("\n"),
 );
