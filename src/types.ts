@@ -167,6 +167,8 @@ export interface WorkerInfo {
   id: string;
   lastSeenAt: string;
   lastJobId: string | null;
+  lastError: string;
+  lastErrorAt: string;
 }
 
 export interface State {

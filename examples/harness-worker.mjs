@@ -292,8 +292,15 @@ await registerWorkspaces(book, dir, fresh);
 const child = spawn("sh", ["-c", cmd], {
 cwd: dir,
 env: {...process.env, TREEBOOK_PROMPT: opts.prompt || promptFor(book)},
-stdio: "inherit",
+stdio: ["ignore", "pipe", "pipe"],
 });
+let outputTail = "";
+for (const stream of [child.stdout, child.stderr]) {
+stream.on("data", (chunk) => {
+process.stdout.write(chunk);
+outputTail = (outputTail + chunk.toString()).slice(-4000);
+});
+}
 child.on("error", (err) => {
 console.error(`[worker] spawn failed: ${err.message}`);
 resolve();
@@ -302,6 +309,19 @@ child.on("close", async (code) => {
 clearInterval(beat);
 if (attachTimer) clearInterval(attachTimer);
 console.log(`[worker] harness exited code=${code}`);
+if (code !== 0) {
+const line = outputTail.split("\n").filter((l) => /error|401|AUTH|failed/i.test(l)).pop()
+|| outputTail.trim().split("\n").pop() || `harness exited code=${code}`;
+await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/error`, {
+method: "POST", headers: { "content-type": "application/json" },
+body: JSON.stringify({ message: line.trim() }),
+}).catch(() => {});
+} else {
+await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/error`, {
+method: "POST", headers: { "content-type": "application/json" },
+body: JSON.stringify({ message: "" }),
+}).catch(() => {});
+}
 const fresh = dir ? sessionIdsFor(dir).filter((id) =>!before.has(id)) : [];
 const sessionId = opts.resumeSessionId || fresh[fresh.length - 1] || null;
 if (dir) {

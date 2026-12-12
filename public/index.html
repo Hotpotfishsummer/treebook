@@ -241,7 +241,9 @@ async function refreshStatus() {
     $("workerStatus").innerHTML = online.length
       ? `worker: <span class="on">● ${online.map(w=>esc(w.id)).join(", ")}</span>`
       : `worker: <span class="off">● 离线（检查 treebook-worker 服务）</span>`;
-    $("queueStatus").textContent = `队列 ${s.queued} · 生成中 ${s.claimed}`;
+    const errWorker = s.workers.find(w => w.online && w.lastError && s.queued > 0 && s.claimed === 0);
+    $("queueStatus").innerHTML = `队列 ${s.queued} · 生成中 ${s.claimed}` +
+      (errWorker ? ` · <span class="off" title="${esc(errWorker.lastError)}">⚠ 生成失败自动重试中：${esc(errWorker.lastError.slice(0, 90))}</span>` : "");
   } catch {}
 }
 

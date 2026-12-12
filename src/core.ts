@@ -566,8 +566,12 @@ export class Treebook {
     // or keep a synthetic entry when no book exists yet.
     const bookId = s.books[0]?.id;
     if (!bookId) return;
+    const prev = s.workers.find((w) => w.id === workerId);
     const workers = s.workers.filter((w) => w.id !== workerId);
-    workers.push({ id: workerId, lastSeenAt: now(), lastJobId: jobId });
+    workers.push({
+      id: workerId, lastSeenAt: now(), lastJobId: jobId,
+      lastError: prev?.lastError ?? "", lastErrorAt: prev?.lastErrorAt ?? "",
+    });
     this.store.saveWorkers(bookId, workers);
   }
 
@@ -577,17 +581,32 @@ export class Treebook {
     this.heartbeat(this.store.load(), workerId, null);
   }
 
-  workerStatus(): Array<{ id: string; lastSeenAt: string; online: boolean }> {
+  workerError(workerId: string, message: string): void {
+    const s = this.store.load();
+    const bookId = s.books[0]?.id;
+    if (!bookId) return;
+    const workers = s.workers.filter((w) => w.id !== workerId);
+    workers.push({
+      id: workerId, lastSeenAt: now(), lastJobId: null,
+      lastError: message.slice(0, 500), lastErrorAt: now(),
+    });
+    this.store.saveWorkers(bookId, workers);
+    this.store.emitChange();
+  }
+
+  workerStatus(): Array<{ id: string; lastSeenAt: string; online: boolean; lastError: string; lastErrorAt: string }> {
     const s = this.store.load();
     const cutoff = Date.now() - 90_000;
-    const byId = new Map<string, string>();
+    const byId = new Map<string, (typeof s.workers)[number]>();
     for (const w of s.workers) {
-      if (!byId.has(w.id) || byId.get(w.id)! < w.lastSeenAt) byId.set(w.id, w.lastSeenAt);
+      if (!byId.has(w.id) || byId.get(w.id)!.lastSeenAt < w.lastSeenAt) byId.set(w.id, w);
     }
-    return [...byId.entries()].map(([id, lastSeenAt]) => ({
-      id,
-      lastSeenAt,
-      online: new Date(lastSeenAt).getTime() > cutoff,
+    return [...byId.values()].map((w) => ({
+      id: w.id,
+      lastSeenAt: w.lastSeenAt,
+      online: new Date(w.lastSeenAt).getTime() > cutoff,
+      lastError: w.lastError ?? "",
+      lastErrorAt: w.lastErrorAt ?? "",
     }));
   }
 
