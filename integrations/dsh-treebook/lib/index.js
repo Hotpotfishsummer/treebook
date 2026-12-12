@@ -133,6 +133,28 @@ export function apply(ctx, _config) {
     // POST /treebook-api/run { cwd, title, prompt, provider?, model?,
     //   reasoningEffort?, resumeSessionId? } -> { runId, sessionId }
     // GET  /treebook-api/run/:runId -> { status: running|done|error, error? }
+    // Rename (and thereby load-validate) an existing session without
+    // running a turn: resume -> rename -> dispose.
+    const offRename = ctx.webServer.register({
+      kind: "exact",
+      auth: "anonymous",
+      path: "/treebook-api/rename",
+      handler: async (req, res) => {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, error: "bad treebook token" });
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
+        try {
+          const body = await readBody(req);
+          const sessionId = String(body.sessionId || "").replace(/^session-/, "");
+          if (!sessionId || !body.title) return sendJson(res, 400, { ok: false, error: "sessionId and title required" });
+          const handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: {} });
+          try { ctx.sessionTitle.rename(handle.agent.session, String(body.title)); }
+          finally { await handle.dispose().catch(() => {}); }
+          return sendJson(res, 200, { ok: true, sessionId });
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+        }
+      },
+    });
     const runs = new Map();
     const offRun = ctx.webServer.register({
       kind: "prefix",
@@ -218,6 +240,7 @@ export function apply(ctx, _config) {
       offHealth();
       offRegister();
       offRun();
+      offRename();
     };
   });
 }
