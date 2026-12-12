@@ -112,7 +112,19 @@ function runHarness(book) {
 async function tick() {
   const books = await getJson("/api/books");
   const busy = books.filter((b) => b.queuedJobs > 0);
-  for (const book of busy) await runHarness(book);
+  for (const book of busy) {
+    const started = Date.now();
+    await runHarness(book);
+    // Fast exit with jobs still queued usually means the model channel is
+    // down; cool down instead of hammering it every poll.
+    if (Date.now() - started < 30000) {
+      const after = await getJson("/api/books").catch(() => []);
+      if (after.some((b) => b.id === book.id && b.queuedJobs > 0)) {
+        console.log("[worker] harness exited fast with queue remaining; cooling down 60s");
+        await new Promise((r) => setTimeout(r, 60000));
+      }
+    }
+  }
   return busy.length;
 }
 
