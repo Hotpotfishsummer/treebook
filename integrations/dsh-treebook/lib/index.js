@@ -17,9 +17,9 @@
 
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { readFileSync } from "node:fs";
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 
-export const inject = ["webServer", "workspaceRegistry"];
+export const inject = ["webServer", "workspaceRegistry", "agents"];
 
 const PLUGIN = "dsh-treebook";
 const ALLOWED_BASE = resolve(process.env.TREEBOOK_DSH_BASE || "/home/hotpotfish/dsh-workspace/projects/treebook");
@@ -127,9 +127,87 @@ export function apply(ctx, _config) {
       },
     });
 
+    // Run a treebook generation session inside the web host process, so it
+    // is a native web session (live in the sidebar, no "occupied" warning,
+    // no false "stopped" state like headless-spawned sessions show).
+    // POST /treebook-api/run { cwd, title, prompt, provider?, model?,
+    //   reasoningEffort?, resumeSessionId? } -> { runId, sessionId }
+    // GET  /treebook-api/run/:runId -> { status: running|done|error, error? }
+    const runs = new Map();
+    const offRun = ctx.webServer.register({
+      kind: "prefix",
+      auth: "anonymous",
+      path: "/treebook-api/run",
+      handler: async (req, res) => {
+        if (!authorized(req)) return sendJson(res, 401, { ok: false, error: "bad treebook token" });
+        const url = new URL(req.url, "http://localhost");
+        if (req.method === "GET") {
+          const runId = url.pathname.split("/").pop();
+          const run = runs.get(runId);
+          if (!run) return sendJson(res, 404, { ok: false, error: "run not found" });
+          return sendJson(res, 200, { ok: true, ...run });
+        }
+        if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "use POST" });
+        try {
+          const body = await readBody(req);
+          const cwd = typeof body.cwd === "string" ? resolve(body.cwd) : "";
+          const rel = relative(ALLOWED_BASE, cwd);
+          if (!isAbsolute(cwd) || rel.startsWith("..") || rel.includes(`..${sep}`)) {
+            return sendJson(res, 403, { ok: false, error: "cwd outside allowed base" });
+          }
+          const prompt = typeof body.prompt === "string" ? body.prompt : "";
+          if (!prompt) return sendJson(res, 400, { ok: false, error: "prompt required" });
+          const agentOptions = {};
+          if (body.provider) agentOptions.provider = String(body.provider);
+          if (body.model) agentOptions.model = String(body.model);
+          if (body.reasoningEffort) agentOptions.reasoningEffort = String(body.reasoningEffort);
+          let handle;
+          let sessionId;
+          if (body.resumeSessionId) {
+            sessionId = String(body.resumeSessionId).replace(/^session-/, "");
+            handle = await ctx.agents.resume({ resumeSessionId: sessionId, agentOptions });
+          } else {
+            sessionId = randomUUID();
+            handle = await ctx.agents.create({ sessionId, meta: { cwd }, agentOptions });
+          }
+          const agent = handle.agent;
+          // Attach to the book workspace immediately so it shows in sidebar.
+          try {
+            let workspace = await ctx.workspaceRegistry.resolveByPath(cwd);
+            if (!workspace) workspace = await ctx.workspaceRegistry.create(cwd);
+            if (body.title && workspace.title !== body.title) await workspace.setTitle(String(body.title));
+            await workspace.attachSession(`session-${sessionId}`);
+          } catch {}
+          const runId = randomUUID();
+          const run = { runId, sessionId: `session-${sessionId}`, status: "running", error: "" };
+          runs.set(runId, run);
+          agent.followup({
+            role: "user",
+            content: [{ type: "text", text: prompt }],
+            source: {
+              kind: "dsh-treebook",
+              form: "system-notice",
+              rpcId: "treebook-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+            },
+          });
+          agent.whenIdle()
+            .then(async () => { run.status = "done"; await handle.dispose().catch(() => {}); })
+            .catch(async (err) => {
+              run.status = "error";
+              run.error = String(err?.message || err);
+              await handle.dispose().catch(() => {});
+            });
+          return sendJson(res, 200, { ok: true, runId, sessionId: run.sessionId });
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: String(err?.message || err) });
+        }
+      },
+    });
+
     return () => {
       offHealth();
       offRegister();
+      offRun();
     };
   });
 }

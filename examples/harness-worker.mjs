@@ -281,9 +281,11 @@ console.log(
 );
 console.log(`[worker] $ ${cmd}`);
 const beat = setInterval(heartbeat, 30000);
+let attachTimer = null;
+function spawnHeadless() {
 // Attach the new session to the book workspace while it is still running,
 // so it shows in the dsh sidebar during generation, not only after exit.
-const attachTimer = dir ? setInterval(async () => {
+attachTimer = dir ? setInterval(async () => {
 const fresh = sessionIdsFor(dir).filter((id) => !before.has(id) && !attachedLive.has(id));
 if (fresh.length) {
 fresh.forEach((id) => attachedLive.add(id));
@@ -316,7 +318,9 @@ child.on("error", (err) => {
 console.error(`[worker] spawn failed: ${err.message}`);
 resolve();
 });
-child.on("close", async (code) => {
+child.on("close", (code) => finish(code, outputTail, null));
+}
+async function finish(code, outputTail, knownSessionId) {
 clearInterval(beat);
 if (attachTimer) clearInterval(attachTimer);
 console.log(`[worker] harness exited code=${code}`);
@@ -334,7 +338,7 @@ body: JSON.stringify({ message: "" }),
 }).catch(() => {});
 }
 const fresh = dir ? sessionIdsFor(dir).filter((id) =>!before.has(id)) : [];
-const sessionId = opts.resumeSessionId || fresh[fresh.length - 1] || null;
+const sessionId = knownSessionId || opts.resumeSessionId || fresh[fresh.length - 1] || null;
 if (dir) {
 if (fresh.length) console.log(`[worker] dsh session(s): ${fresh.join(", ")}`);
 await registerWorkspaces(book, dir, fresh);
@@ -361,7 +365,46 @@ if (released) console.log(`[worker] released ${released} stranded claimed job(s)
 await heartbeat();
 if (opts.onExit) await opts.onExit().catch(() => {});
 resolve();
+}
+
+// Preferred path: run the session inside the dsh web host via the
+// dsh-treebook plugin, so it is a native web session (live in the sidebar,
+// no "occupied"/false-"stopped" display). Falls back to headless spawn.
+if (!process.env.TREEBOOK_HARNESS_CMD && process.env.TREEBOOK_NO_WEB !== "1" && dir) {
+try {
+const dshUrl = (process.env.TREEBOOK_DSH_URL || "http://127.0.0.1:3085").replace(/\/$/, "");
+const tokenFile = process.env.TREEBOOK_DSH_TOKEN_FILE || join(DSH_HOME, "plugins", "dsh-treebook", "token");
+const token = readFileSync(tokenFile, "utf8").trim();
+const res = await fetch(`${dshUrl}/treebook-api/run`, {
+method: "POST",
+headers: { "content-type": "application/json", "x-treebook-token": token },
+body: JSON.stringify({
+cwd: dir,
+title: `树书·《${book.title}》`,
+prompt: opts.prompt || promptFor(book),
+provider: m?.provider || "",
+model: m?.model || "",
+reasoningEffort: m?.reasoningEffort || "",
+resumeSessionId: opts.resumeSessionId || "",
+}),
 });
+const data = await res.json().catch(() => ({}));
+if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+console.log(`[worker] web-host session ${data.sessionId} run=${data.runId}`);
+for (;;) {
+await new Promise((r) => setTimeout(r, 5000));
+const st = await fetch(`${dshUrl}/treebook-api/run/${data.runId}`, {
+headers: { "x-treebook-token": token },
+}).then((r) => r.json()).catch(() => null);
+if (!st?.ok) throw new Error("run status lost");
+if (st.status === "done") return finish(0, "", data.sessionId);
+if (st.status === "error") return finish(1, st.error || "web run error", data.sessionId);
+}
+} catch (err) {
+console.error(`[worker] web-host run unavailable (${err.message}); falling back to headless`);
+}
+}
+spawnHeadless();
 });
 }
 
