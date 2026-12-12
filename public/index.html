@@ -81,7 +81,33 @@
   .modal h2 { margin:0 0 4px; font-size:19px; color:var(--text); }
   .modal .skill-scroll { max-height:180px; overflow-y:auto; border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin:6px 0 10px; }
   .scope-tag { font-size:11px; border:1px solid var(--accent); color:var(--accent); border-radius:999px; padding:1px 8px; margin-left:8px; vertical-align:2px; }
-  @media (max-width:1000px) { main { grid-template-columns:1fr; height:auto; } aside { border:none; } section.read { padding:20px; } }
+  #toasts { position:fixed; right:16px; bottom:16px; z-index:70; display:flex; flex-direction:column; gap:8px; font-family:system-ui,sans-serif; }
+  .toast { background:var(--panel); border:1px solid var(--accent); border-radius:12px; padding:10px 14px; cursor:pointer; box-shadow:0 10px 30px rgba(0,0,0,.35); max-width:340px; font-size:14px; }
+  .toast:hover { border-color:var(--ok); }
+  .compare-cols { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  .compare-cols .body { white-space:pre-wrap; line-height:1.85; max-height:62vh; overflow-y:auto; font-family:"Noto Serif SC",serif; }
+  details.hgroup { position:relative; }
+  details.hgroup summary { cursor:pointer; border:1px solid var(--line); border-radius:8px; padding:5px 11px; list-style:none; background:var(--panel); }
+  details.hgroup .hpop { position:absolute; top:38px; left:0; z-index:40; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 16px; min-width:230px; box-shadow:0 14px 40px rgba(0,0,0,.35); display:flex; flex-direction:column; gap:8px; }
+  mark { background:var(--accent); color:#1a1405; border-radius:2px; padding:0 1px; }
+  .book-card { display:flex; gap:11px; padding:10px; border-radius:12px; cursor:pointer; border:1px solid transparent; align-items:center; }
+  .book-card:hover { background:var(--panel); }
+  .book-card.active { background:var(--panel); border-color:var(--accent); }
+  .book-cover { width:44px; height:58px; border-radius:6px; flex:0 0 auto; display:flex; align-items:center; justify-content:center; color:#fff8; font-size:20px; font-weight:700; text-shadow:0 1px 3px rgba(0,0,0,.5); }
+  .book-progress { height:5px; background:var(--line); border-radius:3px; margin-top:5px; overflow:hidden; }
+  .book-progress i { display:block; height:100%; background:var(--accent); }
+  #mobileTabs { display:none; }
+  @media (max-width:1000px) {
+    main { grid-template-columns:1fr !important; height:calc(100vh - 100px); }
+    aside.left, aside.right, section.read { display:none; border:none; }
+    body[data-mobile="books"] aside.left, body[data-mobile="read"] section.read, body[data-mobile="config"] aside.right { display:block; }
+    .splitter { display:none; }
+    section.read { padding:18px; }
+    #mobileTabs { display:flex; position:fixed; bottom:0; left:0; right:0; z-index:50; background:var(--panel); border-top:1px solid var(--line); }
+    #mobileTabs button { flex:1; border:none; border-radius:0; padding:13px; font-size:15px; background:transparent; }
+    #mobileTabs button.on { color:var(--accent); font-weight:700; }
+    .compare-cols { grid-template-columns:1fr; }
+  }
 </style>
 </head>
 <body>
@@ -89,15 +115,19 @@
   <img src="/logo.svg" alt="树书 logo" style="width:30px;height:30px;vertical-align:-8px;border-radius:7px"> <b>树书</b> <span class="small">treebook</span>
   <span class="status" id="workerStatus">worker: …</span>
   <span class="status" id="queueStatus"></span>
-  <label><input type="checkbox" id="prefetchToggle" checked style="width:auto"> 阅读时自动预生成</label>
-  <label>深度 <select id="prefetchDepth" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option></select></label>
-  <label title="同时生成的会话数；有依赖关系（父节未写完）的任务不会并发">并发 <select id="concurrencySel" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></label>
+  <details class="hgroup"><summary>⚙ 生成设置</summary><div class="hpop">
+    <label><input type="checkbox" id="prefetchToggle" checked style="width:auto"> 阅读时自动预生成</label>
+    <label>预生成深度 <select id="prefetchDepth" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option></select></label>
+    <label title="同时生成的会话数；有依赖关系（父节未写完）的任务不会并发">并发生成 <select id="concurrencySel" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></label>
+  </div></details>
   <span style="flex:1"></span>
   <button id="toggleLeft" title="收起/展开左侧书架与故事树">◧ 左栏</button>
   <button id="toggleRight" title="收起/展开右侧当前书配置">◨ 右栏</button>
-  <button id="fontMinus">A-</button><button id="fontPlus">A+</button>
-  <label>行宽 <select id="readWidth" style="width:auto;margin:0"><option value="620">窄</option><option value="760">中</option><option value="920">宽</option></select></label>
-  <label>行距 <select id="readLh" style="width:auto;margin:0"><option value="1.7">紧</option><option value="1.95">中</option><option value="2.3">松</option></select></label>
+  <details class="hgroup"><summary>排版</summary><div class="hpop">
+    <span>字号 <button id="fontMinus">A-</button> <button id="fontPlus">A+</button></span>
+    <label>行宽 <select id="readWidth" style="width:auto;margin:0"><option value="620">窄</option><option value="760">中</option><option value="920">宽</option></select></label>
+    <label>行距 <select id="readLh" style="width:auto;margin:0"><option value="1.7">紧</option><option value="1.95">中</option><option value="2.3">松</option></select></label>
+  </div></details>
   <button id="focusBtn" title="专注阅读（F 键切换，Esc 退出）">⛶ 专注</button>
   <select id="themeSel" style="width:auto;margin:0"><option value="dark">深色</option><option value="sepia">护眼</option><option value="light">浅色</option></select>
 </header>
@@ -229,6 +259,22 @@
   </aside>
 </main>
 <button id="focusExit">退出专注 (Esc)</button>
+<div id="toasts"></div>
+<nav id="mobileTabs">
+  <button data-mobile="books">书架</button>
+  <button data-mobile="read" class="on">阅读</button>
+  <button data-mobile="config">配置</button>
+</nav>
+<div class="modal-backdrop hidden" id="compareModal">
+  <div class="modal" style="width:min(1100px,100%)">
+    <h2>兄弟分支对比</h2>
+    <div class="compare-cols" style="margin-top:12px">
+      <div><select id="compareA"></select><div class="body" id="compareBodyA"></div></div>
+      <div><select id="compareB"></select><div class="body" id="compareBodyB"></div></div>
+    </div>
+    <div class="row" style="margin-top:14px"><button id="closeCompare" style="flex:1;padding:10px">关闭</button></div>
+  </div>
+</div>
 
 <div class="modal-backdrop hidden" id="newBookModal">
   <div class="modal">
@@ -294,6 +340,31 @@ for (const [id, varName, key] of [["readWidth", "--read-width", "tb-read-width"]
 const toggleFocus = () => document.body.classList.toggle("focus");
 $("focusBtn").onclick = toggleFocus;
 $("focusExit").onclick = () => document.body.classList.remove("focus");
+function setMobile(view) {
+  document.body.dataset.mobile = view;
+  document.querySelectorAll("#mobileTabs button").forEach(b => b.classList.toggle("on", b.dataset.mobile === view));
+}
+document.body.dataset.mobile = "read";
+document.querySelectorAll("#mobileTabs button").forEach(b => b.onclick = () => setMobile(b.dataset.mobile));
+function openCompare(n) {
+  const sibs = tree.nodes.filter(c => c.parentId === n.parentId && c.status === "done");
+  if (sibs.length < 2) return alert("这一节还没有已生成的兄弟分支可对比（重写一版或生成其他走向后即可）");
+  const opts = sibs.map(c => `<option value="${c.id}">${esc(c.label)} · ${esc(c.title || c.intent)}（${c.body.length}字）</option>`).join("");
+  $("compareA").innerHTML = opts; $("compareB").innerHTML = opts;
+  $("compareA").value = n.id;
+  $("compareB").value = (sibs.find(c => c.id !== n.id) || sibs[0]).id;
+  const fill = () => {
+    for (const side of ["A", "B"]) {
+      const node = tree.nodes.find(c => c.id === $(`compare${side}`).value);
+      $(`compareBody${side}`).textContent = node ? node.body : "";
+    }
+  };
+  $("compareA").onchange = fill; $("compareB").onchange = fill;
+  fill();
+  $("compareModal").classList.remove("hidden");
+}
+$("closeCompare").onclick = () => $("compareModal").classList.add("hidden");
+$("compareModal").addEventListener("click", (e) => { if (e.target === $("compareModal")) $("compareModal").classList.add("hidden"); });
 
 // tabs
 document.querySelectorAll("#tabs button").forEach(btn => btn.onclick = () => {
@@ -317,16 +388,29 @@ async function refreshStatus() {
 
 async function refreshBooks() {
   const books = await api("/api/books");
-  $("books").innerHTML = books.map(b =>
-    `<div class="book ${b.id===bookId?"active":""}" data-id="${b.id}"><b>${esc(b.title)}</b>
-     <div class="small">${b.doneCount}/${b.nodeCount} 节 · 队列 ${b.queuedJobs}</div></div>`).join("") || '<div class="small">还没有书</div>';
-  document.querySelectorAll(".book").forEach(el => el.onclick = () => { bookId = el.dataset.id; nodeId = null; persist(); refreshAll(); });
+  const coverColors = ["#8a5a2b","#3f6212","#7c2d12","#164e63","#581c87","#831843","#365314","#713f12"];
+  $("books").innerHTML = books.map(b => {
+    const hash = [...b.title].reduce((a, c) => a + c.codePointAt(0), 0);
+    const pct = b.nodeCount ? Math.round(b.doneCount / b.nodeCount * 100) : 0;
+    return `<div class="book-card ${b.id===bookId?"active":""}" data-id="${b.id}">
+      <div class="book-cover" style="background:${coverColors[hash % coverColors.length]}">${esc(b.title.slice(0, 1))}</div>
+      <div style="flex:1;min-width:0"><b>${esc(b.title)}</b>
+      <div class="small">${b.doneCount}/${b.nodeCount} 节${b.queuedJobs ? ` · 生成队列 ${b.queuedJobs}` : ""}${b.analysisStatus === "pending" || b.analysisStatus === "running" ? " · 分析设定中" : ""}</div>
+      <div class="book-progress"><i style="width:${pct}%"></i></div></div></div>`;
+  }).join("") || '<div class="small">还没有书</div>';
+  document.querySelectorAll(".book-card").forEach(el => el.onclick = () => { bookId = el.dataset.id; nodeId = null; persist(); refreshAll(); setMobile("read"); });
   if (!bookId && books.length) bookId = books[0].id;
 }
 
 async function refreshTree() {
   if (!bookId) { tree = null; $("tree").innerHTML = ""; return; }
+  const prevDone = tree ? new Set(tree.nodes.filter(n => n.status === "done").map(n => n.id)) : null;
   tree = await api(`/api/books/${bookId}/tree`);
+  if (prevDone) {
+    for (const n of tree.nodes) {
+      if (n.status === "done" && !prevDone.has(n.id) && n.id !== nodeId) showToast(n);
+    }
+  }
   $("currentBookTitle").textContent = `《${tree.book.title}》`;
   if (!nodeId || !tree.nodes.some(n => n.id === nodeId))
     nodeId = tree.book.currentNodeId || tree.nodes.find(n => n.status === "done")?.id || tree.nodes[0]?.id || null;
@@ -341,19 +425,20 @@ function renderTreeList() {
   const favOnly = $("favOnly").checked;
   const byParent = new Map();
   for (const n of tree.nodes) { const a = byParent.get(n.parentId) || []; a.push(n); byParent.set(n.parentId, a); }
-  const match = (n) => (!favOnly || n.favorite) && (!q || (n.title + n.intent + n.label).toLowerCase().includes(q));
+  const match = (n) => (!favOnly || n.favorite) && (!q || (n.title + n.intent + n.label + n.body).toLowerCase().includes(q));
   const hasMatchDesc = (n) => match(n) || (byParent.get(n.id) || []).some(hasMatchDesc);
   const render = (parentId, depth) => (byParent.get(parentId) || []).filter(hasMatchDesc).map(n =>
     `${match(n) ? `<div class="tnode ${n.status} ${n.id===nodeId?"active":""}" data-id="${n.id}" style="margin-left:${depth*16}px">
        <span class="lbl">${esc(n.label)}</span>${n.favorite ? '<span class="fav">★</span> ' : ""}${esc(n.title || n.intent)}
        <span class="st">${statusText[n.status] || n.status}</span>
+       ${q && n.body.toLowerCase().includes(q) ? `<div class="small">…${esc(n.body.slice(Math.max(0, n.body.toLowerCase().indexOf(q) - 18), n.body.toLowerCase().indexOf(q) + q.length + 18))}…</div>` : ""}
        ${n.canon==="mainline" ? '<span class="canon">正史</span>' : ""}${n.type!=="main" ? `<span class="st">${n.type}</span>` : ""}
      </div>` : ""}` + render(n.id, depth+1)).join("");
   $("tree").innerHTML = render(null, 0) || '<div class="small">没有匹配的节点</div>';
   document.querySelectorAll(".tnode").forEach(el => el.onclick = () => openNode(el.dataset.id));
   if (treeView === "graph") renderTreeGraph();
 }
-$("treeSearch").oninput = renderTreeList;
+$("treeSearch").oninput = () => { searchTerm = $("treeSearch").value.trim(); renderTreeList(); renderReader(); };
 
 // ---- panel collapse + drag resize ----
 const layout = $("layout");
@@ -432,6 +517,14 @@ function renderTreeGraph() {
 setTreeView(treeView);
 $("favOnly").onchange = renderTreeList;
 
+function showToast(n) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = `✓ 新章节写好了<br><b>${esc(n.label)} · ${esc(n.title || n.intent)}</b><div class="small">点击阅读</div>`;
+  el.onclick = () => { openNode(n.id); el.remove(); };
+  $("toasts").appendChild(el);
+  setTimeout(() => el.remove(), 12000);
+}
 function currentNode() { return tree?.nodes.find(n => n.id === nodeId) || null; }
 function pathOf(n) {
   const path = []; let cur = n;
@@ -456,8 +549,10 @@ function renderStateBox(state) {
       `<div><b>${esc(k)}</b>${esc(typeof v === "object" ? JSON.stringify(v) : String(v))}</div>`).join("")
       : '<span class="small">暂无状态快照</span>') + "</div>";
 }
+let searchTerm = "";
 function highlightLore(body) {
   let html = esc(body);
+  if (searchTerm) html = html.split(esc(searchTerm)).join(`<mark>${esc(searchTerm)}</mark>`);
   const entries = (tree?.book.loreEntries || []).filter(e => e.enabled);
   const terms = [];
   for (const e of entries) for (const k of e.keys) if (k.trim().length >= 2) terms.push({ k: k.trim(), e });
@@ -505,6 +600,7 @@ function renderReader() {
       <button id="actEdit">编辑</button>
       <button id="actRegen">重写一版</button>
       <button id="actRegenGuided">按意见改写</button>
+      <button id="actCompare">对比兄弟分支</button>
       <button id="actCanon">${n.canon === "mainline" ? "取消正史" : "标为正史"}</button>
       <button id="actDelete" class="danger">删除此分支</button>
     </div>
@@ -531,6 +627,7 @@ function renderReader() {
     openNode(node.id);
   };
   $("actRegenGuided").onclick = () => $("guideBox").classList.toggle("hidden");
+  $("actCompare").onclick = () => openCompare(n);
   $("guideCancel").onclick = () => $("guideBox").classList.add("hidden");
   $("guideGo").onclick = async () => {
     const guidance = $("guideText").value.trim();
