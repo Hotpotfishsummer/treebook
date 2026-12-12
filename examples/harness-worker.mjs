@@ -71,7 +71,9 @@ const promptFor = (book) =>
 `mcp__treebook__node_commit 交稿，字段齐全：title、body、summary、` +
 `stateAfter（完整状态快照）、hooks（3 个走向）、loreUpdates。` +
 `如果任务带 guidance（用户修改意见），只按意见改指出的部分，其余尽量保留。交稿后继续领下一个。` +
-`不要做与树书无关的任何事。草稿可写进当前目录 notes/，不要改 AGENTS.md。` +
+`分支隔离（硬性）：context 只含本条链的祖先，禁止用 tree_get/search/node_get ` +
+`查看其他分支或兄弟节点，禁止读取 notes/ 里其他会话的草稿；其他分支发生的事` +
+`在本条链里不存在。不要做与树书无关的任何事。不要改 AGENTS.md。` +
 promptFilesNote(book);
 
 const analysisPromptFor = (book) =>
@@ -96,7 +98,8 @@ const rewritePromptFor = (book) =>
 `没有任务就结束。领到的任务里 guidance 是用户对原文的修改意见：只按意见修改指出的部分，` +
 `其余满意的内容尽量保留原样（措辞、节奏、细节），不要整节推倒重写。` +
 `写完调用 mcp__treebook__node_commit 交稿（title/body/summary/stateAfter/hooks/loreUpdates 齐全），` +
-`然后继续领下一个。不要做与树书无关的任何事。` +
+`然后继续领下一个。分支隔离（硬性）：禁止用 tree_get/search/node_get 查看其他分支。` +
+`不要做与树书无关的任何事。` +
 promptFilesNote(book);
 
 async function getJson(path) {
