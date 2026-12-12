@@ -60,6 +60,13 @@ export function createHttpServer(core: Treebook, options: ServerOptions): http.S
         return;
       }
 
+      if (req.method === "GET" && (route === "/logo.svg" || route === "/favicon.svg")) {
+        const svg = fs.readFileSync(path.join(publicDir, "logo.svg"), "utf8");
+        res.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "public, max-age=86400" });
+        res.end(svg);
+        return;
+      }
+
       // ---- MCP over Streamable HTTP (stateless) ----
       if (route === "/mcp") {
         if (!authorized(req)) return sendJson(res, 401, { error: "unauthorized" });

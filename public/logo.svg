@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- 树书 treebook: a story tree growing out of an open book.
+       Trunk = book spine, branches end in node dots (branching chapters). -->
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="#1c1f26"/>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="none" stroke="#d9a441" stroke-width="3"/>
+  <!-- branches -->
+  <g fill="none" stroke="#d9a441" stroke-width="5" stroke-linecap="round">
+    <path d="M64 84 V46"/>
+    <path d="M64 62 C52 58 44 50 40 38"/>
+    <path d="M64 56 C76 52 84 44 88 32"/>
+    <path d="M64 70 C54 68 47 63 43 55"/>
+    <path d="M64 66 C74 64 81 59 85 51"/>
+  </g>
+  <!-- chapter nodes -->
+  <g>
+    <circle cx="64" cy="38" r="8" fill="#d9a441"/>
+    <circle cx="40" cy="32" r="7" fill="#7fb069"/>
+    <circle cx="88" cy="26" r="7" fill="#7fb069"/>
+    <circle cx="42" cy="50" r="5.5" fill="#e8e6e1"/>
+    <circle cx="86" cy="46" r="5.5" fill="#e8e6e1"/>
+  </g>
+  <!-- open book -->
+  <path d="M64 88 C54 80 40 78 28 82 V104 C40 100 54 102 64 110 C74 102 88 100 100 104 V82 C88 78 74 80 64 88 Z"
+        fill="#e8e6e1"/>
+  <path d="M64 88 V110" stroke="#1c1f26" stroke-width="3" stroke-linecap="round"/>
+  <path d="M36 88 C44 86 52 87 58 91 M36 96 C44 94 52 95 58 99 M70 91 C76 87 84 86 92 88 M70 99 C76 95 84 94 92 96"
+        fill="none" stroke="#9a978f" stroke-width="3" stroke-linecap="round"/>
+</svg>
