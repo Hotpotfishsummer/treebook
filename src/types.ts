@@ -41,6 +41,15 @@ export interface LoreEntry {
   enabled: boolean;
 }
 
+/** Which harness model writes this book. Empty = harness default model.
+ *  The scaffold never calls a model itself; the worker runner reads this
+ *  and passes it to the harness (e.g. a dsh --patch overlay). */
+export interface WriterModel {
+  provider: string;
+  model: string;
+  reasoningEffort: string;
+}
+
 export interface Book {
   id: string;
   title: string;
@@ -51,6 +60,7 @@ export interface Book {
   rules: BookRules;
   /** Short, strong, immediate steering note (author's note). */
   authorNote: string;
+  writerModel: WriterModel;
   loreEntries: LoreEntry[];
   settingVersion: number;
   currentNodeId: string | null;

@@ -13,6 +13,7 @@ import type {
   State,
   StoryNode,
   StyleProfile,
+  WriterModel,
   Trigger,
 } from "./types.js";
 
@@ -65,6 +66,7 @@ export function normalizeBook(book: Book): Book {
   book.styleProfile = { ...emptyStyle(), ...(book.styleProfile ?? {}) };
   book.rules = { must: book.rules?.must ?? [], never: book.rules?.never ?? [] };
   book.authorNote = book.authorNote ?? "";
+  book.writerModel = { provider: "", model: "", reasoningEffort: "", ...((book.writerModel ?? {}) as Partial<WriterModel>) };
   book.loreEntries = book.loreEntries ?? [];
   return book;
 }
@@ -122,6 +124,7 @@ export class Treebook {
     styleProfile?: Partial<StyleProfile>;
     rules?: Partial<BookRules>;
     authorNote?: string;
+    writerModel?: Partial<WriterModel>;
     loreEntries?: Array<Omit<LoreEntry, "id"> & { id?: string }>;
     openingIntent?: string;
   }): { book: Book; openingJob: Job | null } {
@@ -139,6 +142,7 @@ export class Treebook {
       styleProfile: { ...emptyStyle(), ...(input.styleProfile ?? {}) },
       rules: { must: [], never: [], ...(input.rules ?? {}) },
       authorNote: input.authorNote ?? "",
+      writerModel: { provider: "", model: "", reasoningEffort: "", ...(input.writerModel ?? {}) },
       loreEntries: (input.loreEntries ?? []).map((e) => ({ ...e, id: e.id ?? newId("lore") })),
       settingVersion: 1,
       currentNodeId: null,
@@ -187,6 +191,7 @@ export class Treebook {
       styleProfile?: Partial<StyleProfile>;
       rules?: Partial<BookRules>;
       authorNote?: string;
+      writerModel?: Partial<WriterModel>;
     },
   ): Book {
     const s = this.store.load();
@@ -201,6 +206,7 @@ export class Treebook {
     if (input.styleProfile) book.styleProfile = { ...book.styleProfile, ...input.styleProfile };
     if (input.rules) book.rules = { ...book.rules, ...input.rules };
     if (input.authorNote !== undefined) book.authorNote = input.authorNote;
+    if (input.writerModel) book.writerModel = { ...book.writerModel, ...input.writerModel };
     book.updatedAt = now();
     this.store.saveBook(book);
     this.store.emitChange();
@@ -555,15 +561,16 @@ export class Treebook {
     }));
   }
 
-  private tryClaim(workerId: string): { job: Job; context: Record<string, unknown> } | null {
+  private tryClaim(workerId: string, bookId?: string): { job: Job; context: Record<string, unknown> } | null {
     const s = this.store.load();
     this.heartbeat(s, workerId, null);
     const nowMs = Date.now();
     const candidates = s.jobs
       .filter(
         (j) =>
-          j.status === "queued" ||
-          (j.status === "claimed" && j.leaseUntil !== null && new Date(j.leaseUntil).getTime() < nowMs),
+          (!bookId || j.bookId === bookId) &&
+          (j.status === "queued" ||
+            (j.status === "claimed" && j.leaseUntil !== null && new Date(j.leaseUntil).getTime() < nowMs)),
       )
       .sort((a, b) => b.priority - a.priority || a.createdAt.localeCompare(b.createdAt));
     const job = candidates[0];
@@ -592,10 +599,11 @@ export class Treebook {
   async taskNext(
     workerId: string,
     waitSeconds = 0,
+    bookId?: string,
   ): Promise<{ job: Job; context: Record<string, unknown> } | null> {
     const deadline = Date.now() + Math.min(Math.max(waitSeconds, 0), 120) * 1000;
     for (;;) {
-      const claimed = this.tryClaim(workerId);
+      const claimed = this.tryClaim(workerId, bookId);
       if (claimed) return claimed;
       if (Date.now() >= deadline) return null;
       await new Promise((r) => setTimeout(r, 300));

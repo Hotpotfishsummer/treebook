@@ -146,6 +146,11 @@
       <div class="row"><span><label>节奏</label><input data-style="pace" placeholder="中速"></span>
       <span><label>对白</label><input data-style="dialogue" placeholder="适中"></span></div>
       <label>单节长度</label><input data-style="chapterLength" placeholder="1200-2000字">
+      <h2>写作模型（留空 = harness 默认）</h2>
+      <div class="row"><span><label>Provider</label><input id="writerProvider" placeholder="magpie"></span>
+      <span><label>推理强度</label><input id="writerReasoning" placeholder="high"></span></div>
+      <label>Model</label><input id="writerModel" placeholder="group/deepseek-v4.1-flash-never-stuck">
+      <div class="small">worker 拉起 harness 时按此选择模型（每本书独立）。</div>
       <h2>规则</h2>
       <label>必须（每行一条）</label><textarea id="rulesMust"></textarea>
       <label>禁止（每行一条）</label><textarea id="rulesNever"></textarea>
@@ -384,6 +389,9 @@ function renderSettings() {
   $("authorNote").value = b.authorNote || "";
   document.querySelectorAll("[data-section]").forEach(el => el.value = b.settingSections?.[el.dataset.section] || "");
   document.querySelectorAll("[data-style]").forEach(el => el.value = b.styleProfile?.[el.dataset.style] || "");
+  $("writerProvider").value = b.writerModel?.provider || "";
+  $("writerModel").value = b.writerModel?.model || "";
+  $("writerReasoning").value = b.writerModel?.reasoningEffort || "";
   $("rulesMust").value = (b.rules?.must || []).join("\n");
   $("rulesNever").value = (b.rules?.never || []).join("\n");
 }
@@ -394,6 +402,7 @@ $("saveSettings").onclick = async () => {
   document.querySelectorAll("[data-style]").forEach(el => style[el.dataset.style] = el.value);
   await api(`/api/books/${bookId}/settings`, {
     settingSections: sections, styleProfile: style, authorNote: $("authorNote").value,
+    writerModel: { provider: $("writerProvider").value.trim(), model: $("writerModel").value.trim(), reasoningEffort: $("writerReasoning").value.trim() },
     rules: {
       must: $("rulesMust").value.split("\n").map(s => s.trim()).filter(Boolean),
       never: $("rulesNever").value.split("\n").map(s => s.trim()).filter(Boolean),

@@ -152,6 +152,12 @@ try {
   const pruned = await api(`/api/nodes/${regen.node.id}/delete`, {});
   assert.equal(pruned.deletedNodes, 1);
 
+  // per-book writer model round-trips through settings
+  const wm = await api(`/api/books/${book.id}/settings`, {
+    writerModel: { provider: "magpie", model: "group/deepseek-v4.1-flash-never-stuck", reasoningEffort: "high" },
+  });
+  assert.equal(wm.writerModel.model, "group/deepseek-v4.1-flash-never-stuck");
+
   console.log("SMOKE OK");
 } finally {
   server.kill();

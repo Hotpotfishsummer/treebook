@@ -147,11 +147,12 @@ export function buildMcpServer(core: Treebook): McpServer {
       inputSchema: {
         workerId: z.string(),
         waitSeconds: z.number().min(0).max(120).optional(),
+        bookId: z.string().optional().describe("Only claim jobs from this book (per-book writer model)."),
       },
     },
-    async ({ workerId, waitSeconds }) => {
+    async ({ workerId, waitSeconds, bookId }) => {
       try {
-        const claimed = await core.taskNext(workerId, waitSeconds ?? 0);
+        const claimed = await core.taskNext(workerId, waitSeconds ?? 0, bookId);
         return ok(claimed ?? { job: null, note: "queue empty" });
       } catch (e) {
         return err(e);
