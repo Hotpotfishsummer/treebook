@@ -1022,6 +1022,32 @@ export class Treebook {
     return parts.join("\n") + "\n";
   }
 
+  /** Release a dead worker's claimed jobs back to the queue (runner calls
+   *  this after its harness process exits, so a crash does not strand a job
+   *  for the whole lease). */
+  releaseWorkerJobs(workerId: string): number {
+    const s = this.store.load();
+    let released = 0;
+    for (const job of s.jobs) {
+      if (job.status === "claimed" && job.claimedBy === workerId) {
+        job.status = "queued";
+        job.claimedBy = null;
+        job.leaseUntil = null;
+        job.updatedAt = now();
+        this.store.saveJob(job);
+        const node = s.nodes.find((n) => n.id === job.nodeId);
+        if (node && node.status === "claimed") {
+          node.status = "queued";
+          node.updatedAt = now();
+          this.store.saveNode(node);
+        }
+        released += 1;
+      }
+    }
+    if (released) this.store.emitChange();
+    return released;
+  }
+
   queueSummary(): { queued: number; claimed: number; workers: ReturnType<Treebook["workerStatus"]> } {
     const s = this.store.load();
     return {

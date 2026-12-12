@@ -96,8 +96,14 @@ function runHarness(book) {
       console.error(`[worker] spawn failed: ${err.message}`);
       resolve();
     });
-    child.on("close", (code) => {
+    child.on("close", async (code) => {
       console.log(`[worker] harness exited code=${code}`);
+      // A crashed harness may leave a job claimed; release it for retry.
+      try {
+        const res = await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/release`, { method: "POST" });
+        const { released } = await res.json();
+        if (released) console.log(`[worker] released ${released} stranded claimed job(s)`);
+      } catch {}
       resolve();
     });
   });
