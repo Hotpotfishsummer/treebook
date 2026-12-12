@@ -1,0 +1,7 @@
+# dsh-treebook bundle patch
+# 只在这里插这一行，不要再在 profiles/web/cordis.patch.yml 手写等价 insert
+#（双挂载 duplicate loader entry id，dsh 会崩）。
+# 回滚：删掉下面两行 + profiles/web/package.json 的 link 依赖和 bundles 项 + 重启 dsh。
+- insert:
+    - id: dsh-treebook
+      name: dsh-treebook

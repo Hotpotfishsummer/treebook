@@ -157,8 +157,28 @@ return readdirSync(base).filter((n) => n.startsWith("session-"));
 
 // Register workspaces + attach sessions in dsh's registry so they appear in
 // the sidebar. Best-effort: never let registry trouble block writing.
-function registerWorkspaces(book, dir, newSessionIds) {
+async function registerWorkspaces(book, dir, newSessionIds) {
 if (!WS_ROOT) return;
+// Preferred path: the dsh-treebook host plugin registers through the
+// authoritative in-memory registry, so workspaces appear in the native
+// sidebar immediately. Directly editing workspace.json does not (the host
+// overwrites it on its next registry write); that stays only as fallback.
+const dshUrl = (process.env.TREEBOOK_DSH_URL || "http://127.0.0.1:3085").replace(/\/$/, "");
+try {
+for (const [path, title, sessionIds] of [[WS_ROOT, "树书 treebook", []], [dir, `树书·《${book.title}》`, newSessionIds]]) {
+const res = await fetch(`${dshUrl}/treebook-api/register`, {
+method: "POST",
+headers: { "content-type": "application/json" },
+body: JSON.stringify({ path, title, sessionIds }),
+});
+const data = await res.json().catch(() => ({}));
+if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+console.log(`[worker] dsh workspace ${data.created ? "created" : "ok"}: ${title} sessions=${data.workspace.sessionIds.length}`);
+}
+return;
+} catch (err) {
+console.error(`[worker] dsh-treebook plugin register failed (${err.message}); falling back to registry file`);
+}
 const registryPath = join(DSH_HOME, "storages", "workspace.json");
 try {
 const reg = JSON.parse(readFileSync(registryPath, "utf8"));
@@ -224,7 +244,7 @@ console.log(`[worker] harness exited code=${code}`);
 if (dir) {
 const fresh = sessionIdsFor(dir).filter((id) =>!before.has(id));
 if (fresh.length) console.log(`[worker] dsh session(s): ${fresh.join(", ")}`);
-registerWorkspaces(book, dir, fresh);
+await registerWorkspaces(book, dir, fresh);
 }
 try {
 const res = await fetch(`${BASE}/api/workers/${encodeURIComponent(WORKER_ID)}/release`, { method: "POST"});
