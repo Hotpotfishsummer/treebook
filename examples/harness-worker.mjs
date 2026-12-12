@@ -69,7 +69,8 @@ const promptFor = (book) =>
 `如果返回没有任务就结束并汇报写了几节。领到任务后，严格按返回的 context` +
 `（设定/文风/规则/作者注/词条/前情/状态）和 intent 写正文，然后调用 ` +
 `mcp__treebook__node_commit 交稿，字段齐全：title、body、summary、` +
-`stateAfter（完整状态快照）、hooks（3 个走向）、loreUpdates。交稿后继续领下一个。` +
+`stateAfter（完整状态快照）、hooks（3 个走向）、loreUpdates。` +
+`如果任务带 guidance（用户修改意见），只按意见改指出的部分，其余尽量保留。交稿后继续领下一个。` +
 `不要做与树书无关的任何事。草稿可写进当前目录 notes/，不要改 AGENTS.md。` +
 promptFilesNote(book);
 
