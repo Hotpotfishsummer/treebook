@@ -289,9 +289,19 @@ fresh.forEach((id) => attachedLive.add(id));
 await registerWorkspaces(book, dir, fresh);
 }
 }, 8000) : null;
+// dsh headless does not resolve apiKeyEnv refs from .credentials.yaml
+// (only the web host does), so inject them into the spawn env ourselves.
+const spawnEnv = { ...process.env, TREEBOOK_PROMPT: opts.prompt || promptFor(book) };
+try {
+const cred = readFileSync(join(DSH_HOME, ".credentials.yaml"), "utf8");
+const refs = cred.split(/^refs:/m)[1] || "";
+for (const m of refs.matchAll(/^\s{2}([A-Z0-9_]+):\s*(\S+)\s*$/gm)) {
+if (!spawnEnv[m[1]]) spawnEnv[m[1]] = m[2];
+}
+} catch {}
 const child = spawn("sh", ["-c", cmd], {
 cwd: dir,
-env: {...process.env, TREEBOOK_PROMPT: opts.prompt || promptFor(book)},
+env: spawnEnv,
 stdio: ["ignore", "pipe", "pipe"],
 });
 let outputTail = "";
