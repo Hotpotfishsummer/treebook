@@ -149,7 +149,7 @@ return dir;
 
 // dsh stores sessions under sessions/<cwd with / replaced by ->/session-<uuid>
 function sessionIdsFor(dir) {
-const encoded = dir.replaceAll("/", "-");
+const encoded = "-" + [...dir].map((c) => (c === "/" ? "-" : /[A-Za-z0-9_-]/.test(c) ? c : "~" + c.codePointAt(0).toString(16).toUpperCase())).join("") + "-";
 const base = join(DSH_HOME, "sessions", encoded);
 if (!existsSync(base)) return [];
 return readdirSync(base).filter((n) => n.startsWith("session-"));
