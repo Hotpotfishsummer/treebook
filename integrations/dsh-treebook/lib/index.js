@@ -186,12 +186,17 @@ export function apply(ctx, _config) {
           const runId = randomUUID();
           const run = { runId, sessionId, status: "running", error: "" };
           runs.set(runId, run);
+          // Message must carry a stable id and a valid context form, or the
+          // persisted log fails validation on reload ("lacks an identified
+          // message") even though the live turn runs fine.
           agent.followup({
+            id: randomUUID(),
             role: "user",
             content: [{ type: "text", text: prompt }],
             source: {
               kind: "dsh-treebook",
-              form: "system-notice",
+              form: "notice",
+              summary: body.sessionTitle ? String(body.sessionTitle) : "树书生成任务",
               rpcId: "treebook-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
             },
           });
