@@ -14,7 +14,18 @@
   header { display:flex; gap:14px; align-items:center; padding:9px 16px; border-bottom:1px solid var(--line); font-family:system-ui,sans-serif; font-size:14px; flex-wrap:wrap; }
   header b { color:var(--accent); font-size:17px; }
   .status { color:var(--muted); } .status .on { color:var(--ok); } .status .off { color:var(--bad); }
-  main { display:grid; grid-template-columns:300px 1fr 330px; height:calc(100vh - 47px); }
+  main { display:grid; grid-template-columns:var(--left-w,300px) 6px 1fr 6px var(--right-w,330px); height:calc(100vh - 47px); }
+  .splitter { cursor:col-resize; background:transparent; } .splitter:hover { background:var(--accent); opacity:.5; }
+  main.left-hidden { grid-template-columns:0 0 1fr 6px var(--right-w,330px); }
+  main.right-hidden { grid-template-columns:var(--left-w,300px) 6px 1fr 0 0; }
+  main.left-hidden.right-hidden { grid-template-columns:0 0 1fr 0 0; }
+  main.left-hidden aside.left, main.right-hidden aside.right { display:none; }
+  .lore-mention { border-bottom:1px dotted var(--accent); cursor:help; }
+  .state-table { font-family:system-ui,sans-serif; font-size:13px; }
+  .state-table div { padding:3px 0; border-bottom:1px dashed var(--line); }
+  .state-table b { color:var(--muted); font-weight:500; margin-right:8px; }
+  #treeGraph { overflow:auto; max-height:60vh; border:1px solid var(--line); border-radius:10px; padding:6px; }
+  #treeGraph circle { cursor:pointer; }
   aside { border-right:1px solid var(--line); overflow-y:auto; padding:12px; font-family:system-ui,sans-serif; font-size:14px; }
   aside.right { border-right:none; border-left:1px solid var(--line); }
   section.read { overflow-y:auto; padding:26px 40px; }
@@ -73,24 +84,30 @@
   <label>深度 <select id="prefetchDepth" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option></select></label>
   <label title="同时生成的会话数；有依赖关系（父节未写完）的任务不会并发">并发 <select id="concurrencySel" style="width:auto;margin:0"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></label>
   <span style="flex:1"></span>
+  <button id="toggleLeft" title="收起/展开左侧书架与故事树">◧ 左栏</button>
+  <button id="toggleRight" title="收起/展开右侧当前书配置">◨ 右栏</button>
   <button id="fontMinus">A-</button><button id="fontPlus">A+</button>
   <select id="themeSel" style="width:auto;margin:0"><option value="dark">深色</option><option value="sepia">护眼</option><option value="light">浅色</option></select>
 </header>
-<main>
-  <aside>
+<main id="layout">
+  <aside class="left">
     <h2>书架</h2>
     <div id="books"></div>
     <button class="primary" id="openNewBook" style="width:100%;margin-top:10px;padding:9px">＋ 新建一本书</button>
-    <h2>故事树 <span class="small" id="statsLine"></span></h2>
+    <h2>故事树 <span class="small" id="statsLine"></span>
+      <span style="float:right"><button id="treeViewList">列表</button> <button id="treeViewGraph">图</button></span></h2>
+    <div id="treeGraph" class="hidden"></div>
     <input id="treeSearch" placeholder="搜索节点标题/走向…">
     <label><input type="checkbox" id="favOnly" style="width:auto"> 只看收藏 ★</label>
     <div id="tree"></div>
   </aside>
 
+  <div class="splitter" id="splitLeft"></div>
   <section class="read" id="reader">
     <p class="small">从左侧选一本书，或新建一本。写作由你的外部 harness 通过 MCP 完成；点击走向卡即触发生成。快捷键：1-6 选卡，← 父节点，→ 首个子节点，↑↓ 兄弟节点。</p>
   </section>
 
+  <div class="splitter" id="splitRight"></div>
   <aside class="right">
     <div class="small" style="margin-bottom:8px">当前书<span class="scope-tag">右侧配置只作用于这本书</span></div>
     <div id="currentBookTitle" style="font-weight:600;margin-bottom:12px">（未选书）</div>
@@ -309,8 +326,85 @@ function renderTreeList() {
      </div>` : ""}` + render(n.id, depth+1)).join("");
   $("tree").innerHTML = render(null, 0) || '<div class="small">没有匹配的节点</div>';
   document.querySelectorAll(".tnode").forEach(el => el.onclick = () => openNode(el.dataset.id));
+  if (treeView === "graph") renderTreeGraph();
 }
 $("treeSearch").oninput = renderTreeList;
+
+// ---- panel collapse + drag resize ----
+const layout = $("layout");
+for (const side of ["left", "right"]) {
+  const w = localStorage.getItem(`tb-${side}-w`);
+  if (w) layout.style.setProperty(`--${side}-w`, w + "px");
+  if (localStorage.getItem(`tb-${side}-hidden`) === "1") layout.classList.add(`${side}-hidden`);
+}
+$("toggleLeft").onclick = () => { layout.classList.toggle("left-hidden"); localStorage.setItem("tb-left-hidden", layout.classList.contains("left-hidden") ? "1" : "0"); };
+$("toggleRight").onclick = () => { layout.classList.toggle("right-hidden"); localStorage.setItem("tb-right-hidden", layout.classList.contains("right-hidden") ? "1" : "0"); };
+function dragSplitter(el, side) {
+  el.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = parseInt(getComputedStyle(layout).getPropertyValue(`--${side}-w`)) || (side === "left" ? 300 : 330);
+    const move = (ev) => {
+      const delta = side === "left" ? ev.clientX - startX : startX - ev.clientX;
+      const w = Math.min(560, Math.max(180, startW + delta));
+      layout.style.setProperty(`--${side}-w`, w + "px");
+      localStorage.setItem(`tb-${side}-w`, String(w));
+    };
+    const up = () => { document.removeEventListener("mousemove", move); document.removeEventListener("mouseup", up); };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up);
+  });
+}
+dragSplitter($("splitLeft"), "left");
+dragSplitter($("splitRight"), "right");
+
+// ---- story tree graph view ----
+let treeView = localStorage.getItem("tb-tree-view") || "list";
+function setTreeView(v) {
+  treeView = v; localStorage.setItem("tb-tree-view", v);
+  $("tree").classList.toggle("hidden", v !== "list");
+  $("treeGraph").classList.toggle("hidden", v !== "graph");
+  $("treeViewList").classList.toggle("primary", v === "list");
+  $("treeViewGraph").classList.toggle("primary", v === "graph");
+  if (v === "graph") renderTreeGraph();
+}
+$("treeViewList").onclick = () => setTreeView("list");
+$("treeViewGraph").onclick = () => setTreeView("graph");
+function renderTreeGraph() {
+  if (!tree) return;
+  const byParent = new Map();
+  for (const n of tree.nodes) { const a = byParent.get(n.parentId) || []; a.push(n); byParent.set(n.parentId, a); }
+  const pos = new Map(); let row = 0;
+  const walk = (parentId, depth) => {
+    for (const n of byParent.get(parentId) || []) {
+      const kids = byParent.get(n.id) || [];
+      if (!kids.length) pos.set(n.id, { x: depth, y: row++ });
+      else { walk(n.id, depth + 1); const ys = kids.map(k => pos.get(k.id).y); pos.set(n.id, { x: depth, y: (Math.min(...ys) + Math.max(...ys)) / 2 }); }
+    }
+  };
+  walk(null, 0);
+  const cur = currentNode();
+  const onPath = new Set(cur ? pathOf(cur).map(n => n.id) : []);
+  const dx = 34, dy = 26, pad = 16;
+  const maxX = Math.max(0, ...[...pos.values()].map(p => p.x));
+  const W = pad * 2 + maxX * dx + 10, H = pad * 2 + Math.max(0, row - 1) * dy + 10;
+  const color = (n) => n.id === nodeId ? "var(--accent)" : n.status === "done" ? "var(--ok)" : n.status === "failed" ? "var(--bad)" : "var(--muted)";
+  let svg = `<svg width="${W}" height="${H}" style="display:block">`;
+  for (const n of tree.nodes) {
+    if (!n.parentId || !pos.has(n.parentId)) continue;
+    const a = pos.get(n.parentId), b = pos.get(n.id);
+    const hot = onPath.has(n.id) && onPath.has(n.parentId);
+    svg += `<path d="M${pad + a.x * dx} ${pad + a.y * dy} C ${pad + a.x * dx + dx / 2} ${pad + a.y * dy}, ${pad + b.x * dx - dx / 2} ${pad + b.y * dy}, ${pad + b.x * dx} ${pad + b.y * dy}" fill="none" stroke="${hot ? "var(--accent)" : "var(--line)"}" stroke-width="${hot ? 2.5 : 1.5}"/>`;
+  }
+  for (const n of tree.nodes) {
+    const p = pos.get(n.id); if (!p) continue;
+    svg += `<circle data-id="${n.id}" cx="${pad + p.x * dx}" cy="${pad + p.y * dy}" r="${n.id === nodeId ? 7 : 5}" fill="${color(n)}" stroke="var(--bg)" stroke-width="1.5"><title>${esc(n.label)} ${esc(n.title || n.intent)}${n.summary ? "\n" + esc(n.summary) : ""}</title></circle>`;
+    svg += `<text x="${pad + p.x * dx + 9}" y="${pad + p.y * dy + 4}" font-size="10" fill="var(--muted)">${esc(n.label)}</text>`;
+  }
+  $("treeGraph").innerHTML = svg + "</svg>";
+  document.querySelectorAll("#treeGraph circle").forEach(el => el.onclick = () => openNode(el.dataset.id));
+}
+setTreeView(treeView);
 $("favOnly").onchange = renderTreeList;
 
 function currentNode() { return tree?.nodes.find(n => n.id === nodeId) || null; }
@@ -330,10 +424,33 @@ function bindChips() {
   });
 }
 
+function renderStateBox(state) {
+  const entries = Object.entries(state || {});
+  $("stateBox").outerHTML = `<div id="stateBox" class="state-table">` +
+    (entries.length ? entries.map(([k, v]) =>
+      `<div><b>${esc(k)}</b>${esc(typeof v === "object" ? JSON.stringify(v) : String(v))}</div>`).join("")
+      : '<span class="small">暂无状态快照</span>') + "</div>";
+}
+function highlightLore(body) {
+  let html = esc(body);
+  const entries = (tree?.book.loreEntries || []).filter(e => e.enabled);
+  const terms = [];
+  for (const e of entries) for (const k of e.keys) if (k.trim().length >= 2) terms.push({ k: k.trim(), e });
+  terms.sort((a, b) => b.k.length - a.k.length);
+  const spans = [];
+  for (const { k, e } of terms.slice(0, 40)) {
+    if (!html.includes(esc(k))) continue;
+    const token = `\u0001${spans.length}\u0002`;
+    spans.push(`<span class="lore-mention" title="${esc(e.title)}：${esc(e.content.slice(0, 160))}">${esc(k)}</span>`);
+    html = html.split(esc(k)).join(token);
+  }
+  spans.forEach((span, i) => { html = html.split(`\u0001${i}\u0002`).join(span); });
+  return html;
+}
 function renderReader() {
   const n = currentNode();
   if (!n) { $("reader").innerHTML = '<p class="small">还没有节点。新建书时填开篇走向，或在右侧用自定义走向生成第一节。</p>'; $("stateBox").textContent = "—"; return; }
-  $("stateBox").textContent = JSON.stringify(n.stateAfter, null, 2);
+  renderStateBox(n.stateAfter);
   const crumbs = pathOf(n).map(x => `<a data-crumb="${x.id}">${esc(x.label)} ${esc(x.title || x.intent)}</a>`).join(" › ");
   if (n.status !== "done") {
     const job = tree.jobs.find(j => j.nodeId === n.id);
@@ -376,7 +493,7 @@ function renderReader() {
       <textarea id="guideText" placeholder="修改意见：哪一小部分要改、怎么改。满意的部分会尽量保留，并回到写这一节的原会话里改写。"></textarea>
       <div class="row"><button class="primary" id="guideGo">按意见改写</button><button id="guideCancel">取消</button></div>
     </div>
-    <div class="body" id="bodyBox">${esc(n.body)}</div>
+    <div class="body" id="bodyBox">${highlightLore(n.body)}</div>
     <h2>接下来去哪？</h2>
     ${modifierChips()}
     <div class="cards">${cards || '<span class="small">没有走向卡（结局？）</span>'}</div>
