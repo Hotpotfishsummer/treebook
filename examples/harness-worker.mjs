@@ -342,7 +342,9 @@ const fresh = dir ? sessionIdsFor(dir).filter((id) =>!before.has(id)) : [];
 const sessionId = knownSessionId || opts.resumeSessionId || fresh[fresh.length - 1] || null;
 if (dir) {
 if (fresh.length) console.log(`[worker] dsh session(s): ${fresh.join(", ")}`);
-await registerWorkspaces(book, dir, fresh);
+// Attach every session dir, not just fresh ones: self-heals any attach
+// that was missed while parallel sessions were starting/finishing.
+await registerWorkspaces(book, dir, sessionIdsFor(dir));
 }
 // Record which session wrote each newly-done node, so guided rewrites
 // can resume that exact conversation later.
