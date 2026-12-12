@@ -176,10 +176,10 @@ export function apply(ctx, _config) {
             let workspace = await ctx.workspaceRegistry.resolveByPath(cwd);
             if (!workspace) workspace = await ctx.workspaceRegistry.create(cwd);
             if (body.title && workspace.title !== body.title) await workspace.setTitle(String(body.title));
-            await workspace.attachSession(`session-${sessionId}`);
+            await workspace.attachSession(sessionId);
           } catch {}
           const runId = randomUUID();
-          const run = { runId, sessionId: `session-${sessionId}`, status: "running", error: "" };
+          const run = { runId, sessionId, status: "running", error: "" };
           runs.set(runId, run);
           agent.followup({
             role: "user",
